@@ -36,6 +36,10 @@ jobs:
           cp -r index.html css js _site/
           touch _site/.nojekyll
 
+      # Fails the deploy if index.html points at a file that is not published.
+      - name: Check referenced files exist
+        run: node tools/check-site.js _site
+
       - name: Configure Pages
         uses: actions/configure-pages@v5
 

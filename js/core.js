@@ -158,12 +158,12 @@ ui.canvas = (parent, height = 300, o = {}) => {
   const wrap = h('div', { class: 'cvwrap' }); const cv = h('canvas'); wrap.append(cv); parent.append(wrap);
   const api = { cv, wrap, w: 600, h: height, g: null, redraw: null };
   api.fit = () => {
-    const w = Math.max(280, Math.floor(wrap.clientWidth || o.width || 600)); const dpr = window.devicePixelRatio || 1;
+    const w = Math.max(240, Math.floor(wrap.clientWidth || o.width || 600)); const dpr = window.devicePixelRatio || 1;
     cv.width = w * dpr; cv.height = height * dpr; cv.style.width = w + 'px'; cv.style.height = height + 'px';
     api.g = cv.getContext('2d'); if (api.g) api.g.setTransform(dpr, 0, 0, dpr, 0, 0); api.w = w;
   };
   api.fit();
-  let t; const onr = () => { clearTimeout(t); t = setTimeout(() => { const w = wrap.clientWidth; if (!w || Math.max(280, Math.floor(w)) === api.w) return; api.fit(); api.redraw && api.redraw(); }, 80); };
+  let t; const onr = () => { clearTimeout(t); t = setTimeout(() => { const w = wrap.clientWidth; if (!w || Math.max(240, Math.floor(w)) === api.w) return; api.fit(); api.redraw && api.redraw(); }, 80); };
   window.addEventListener('resize', onr); LML.onCleanup(() => window.removeEventListener('resize', onr));
   api.pos = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
   return api;
@@ -219,24 +219,54 @@ function modal(content) {
   const m = document.getElementById('modal'); m.innerHTML = ''; m.classList.remove('hidden');
   const close = () => m.classList.add('hidden');
   m.onclick = e => { if (e.target === m) close(); };
-  m.append(h('div', { class: 'box' }, content, h('div', { class: 'row' }, ui.btn('Close', close, 'sec'))));
+  m.append(h('div', { class: 'box' }, iconBtn(icon('close'), 'Close', close, 'xbtn'), content));
 }
 
-/* ---------- optional live LLM (bring your own key; browser -> api.anthropic.com only) ---------- */
+/* ---------- optional live LLM (bring your own key; the browser calls the chosen provider directly) ---------- */
+const THINK = 1024; // extra output room for models whose reasoning tokens count against the limit
+const PROVIDERS = {
+  groq: {
+    name: 'Groq', host: 'api.groq.com', model: 'openai/gpt-oss-20b', hint: 'gsk_… (optional)',
+    request(key, model, system, user, max) {
+      const oss = model.includes('gpt-oss');
+      return { url: 'https://api.groq.com/openai/v1/chat/completions', headers: { authorization: 'Bearer ' + key },
+        body: { model, max_completion_tokens: oss ? max + THINK : max, ...(oss && { reasoning_effort: 'low', include_reasoning: false }), messages: [...(system ? [{ role: 'system', content: system }] : []), { role: 'user', content: user }] } };
+    },
+    text: j => j.choices?.[0]?.message?.content || '',
+  },
+  google: {
+    name: 'Google AI Studio', host: 'generativelanguage.googleapis.com', model: 'gemini-3.8-flash', hint: 'Google AI Studio key (optional)',
+    request(key, model, system, user, max) {
+      return { url: 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model.replace(/^models\//, '')) + ':generateContent', headers: { 'x-goog-api-key': key },
+        body: { ...(system && { systemInstruction: { parts: [{ text: system }] } }), contents: [{ role: 'user', parts: [{ text: user }] }], generationConfig: { maxOutputTokens: max + THINK } } };
+    },
+    text: j => (j.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join(''),
+  },
+  anthropic: {
+    name: 'Anthropic', host: 'api.anthropic.com', model: 'claude-haiku-5-5', hint: 'sk-ant-… (optional)',
+    request(key, model, system, user, max) {
+      return { url: 'https://api.anthropic.com/v1/messages', headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+        body: { model, max_tokens: max, system, messages: [{ role: 'user', content: user }] } };
+    },
+    text: j => (j.content || []).map(b => b.text || '').join(''),
+  },
+};
+/* Anthropic keeps the original storage names, so a key saved earlier still works */
+const slot = (base, p) => p === 'anthropic' ? base : base + '_' + p;
 LML.llm = {
-  key: () => store.get('apikey', ''),
-  model: () => store.get('model', 'claude-haiku-5-5'),
+  provider: () => { const p = store.get('provider', 'groq'); return PROVIDERS[p] ? p : 'groq'; },
+  key(p = this.provider()) { return store.get(slot('apikey', p), ''); },
+  model(p = this.provider()) { return store.get(slot('model', p), PROVIDERS[p].model); },
   has() { return !!this.key(); },
   /* LML.llm.ask({system, user, max_tokens}) -> Promise<string>. Rejects with Error if no key / API error. */
   async ask({ system, user, max_tokens = 600 }) {
-    if (!this.has()) throw new Error('No API key set — add one under Settings (optional feature).');
-    const r = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-api-key': this.key(), 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
-      body: JSON.stringify({ model: this.model(), max_tokens, system, messages: [{ role: 'user', content: user }] }),
-    });
-    const j = await r.json(); if (!r.ok) throw new Error((j.error && j.error.message) || 'API error ' + r.status);
-    return (j.content || []).map(b => b.text || '').join('');
+    const p = PROVIDERS[this.provider()];
+    if (!this.has()) throw new Error('No ' + p.name + ' API key set — add one under Settings (optional feature).');
+    const req = p.request(this.key(), this.model(), system, user, max_tokens);
+    const r = await fetch(req.url, { method: 'POST', headers: { 'content-type': 'application/json', ...req.headers }, body: JSON.stringify(req.body) });
+    const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error((j.error && j.error.message) || p.name + ' API error ' + r.status);
+    const text = p.text(j); if (!text) throw new Error(p.name + ' returned no text. Try again or choose another model in Settings.');
+    return text;
   },
 };
 
@@ -419,6 +449,23 @@ function rebuildFlat() { LML.flat = []; LML.modules.forEach(m => m.lessons.forEa
 
 /* ---------- progress ---------- */
 let progress = {};
+/* saved progress is keyed by lesson id; ignore a damaged value instead of failing to start */
+const loadProgress = () => { const p = store.get('progress', {}); return p && typeof p === 'object' && !Array.isArray(p) ? p : {}; };
+const hasProgress = m => m.lessons.some(l => progress[l.id]);
+/* LML.resetModule(moduleId) forgets the saved progress of one module; every other module keeps its own */
+LML.resetModule = id => {
+  const m = LML.modules.find(x => x.id === id); if (!m) return;
+  m.lessons.forEach(l => { delete progress[l.id]; });
+  store.set('progress', progress);
+  const v = lastVisit(); if (v && v.lesson.module === m) store.del('last');
+};
+/* asks first; returns true if the module was reset */
+function askResetModule(m) {
+  if (!confirm('Reset your progress in "' + m.title + '"?\n\nIts tasks, quizzes and quick checks will be marked as not done. Other modules are not affected.')) return false;
+  LML.resetModule(m.id);
+  const y = window.scrollY; reload(); window.scrollTo(0, y);
+  LML.toast('Progress reset: ' + m.title); return true;
+}
 const lessonTotals = l => ({ tasks: (l.tasks || []).length, quiz: l.quiz && l.quiz.length ? 1 : 0 });
 LML.mode = () => store.get('mode', 'full');
 LML.setMode = m => { store.set('mode', m); if (location.hash.startsWith('#/lesson/')) history.replaceState(null, '', location.hash.split('/').slice(0, 3).join('/')); reload(); };
@@ -437,7 +484,7 @@ function mark(l, kind, i) {
   const was = lessonState(l).complete;
   if (kind === 'task') (p.t = p.t || [])[i] = true; else if (kind === 'simple') p.s = true; else p.q = true;
   store.set('progress', progress);
-  if (!was && lessonState(l).complete) { LML.toast('🎉 Lesson complete: ' + l.title); LML.celebrate && LML.celebrate(); }
+  if (!was && lessonState(l).complete) { LML.toast('Lesson complete: ' + l.title); LML.celebrate && LML.celebrate(); }
   renderSide(); updateLessonStatus && updateLessonStatus();
 }
 let updateLessonStatus = null;
@@ -536,11 +583,11 @@ function taskItems(l) {
     const paint = () => { card.classList.add('done'); badge.textContent = '✓ Done'; btn.classList.add('ok'); };
     const done = () => { if (card.classList.contains('done')) return; paint(); mark(l, 'task', i); };
     card.append(h('div', { class: 'thead' }, h('h3', {}, 'Task ' + (i + 1) + ': ' + t.title), badge), h('div', { class: 'small', html: t.desc || '' }), body);
-    if (t.hint) { const hb = h('div', { class: 'hintbox' }); card.append(h('div', { class: 'row' }, ui.btn('💡 Hint', () => { hb.innerHTML = hb.innerHTML ? '' : '<div class="callout">' + t.hint + '</div>'; }, 'sec sm')), hb); }
+    if (t.hint) { const hb = h('div', { class: 'hintbox' }); card.append(h('div', { class: 'row' }, ui.btn('Hint', () => { hb.innerHTML = hb.innerHTML ? '' : '<div class="callout">' + t.hint + '</div>'; }, 'sec sm')), hb); }
     el.append(card); if (progress[l.id] && progress[l.id].t && progress[l.id].t[i]) paint();
     try { t.mount(body, { complete: done }); } catch (e) { console.error(e); body.append(ui.callout('Task error: ' + esc(e.message), 'bad')); }
   } }));
-  if (l.quiz && l.quiz.length) items.push({ label: '🧠 Quiz', done: () => !!(progress[l.id] && progress[l.id].q), build(el, btn) {
+  if (l.quiz && l.quiz.length) items.push({ label: 'Quiz', done: () => !!(progress[l.id] && progress[l.id].q), build(el, btn) {
     const qb = h('div'); const card = h('div', { class: 'task' }); const badge = h('span', { class: 'badge' }, 'To do');
     const paint = () => { card.classList.add('done'); badge.textContent = '✓ Done'; btn.classList.add('ok'); };
     card.append(h('div', { class: 'thead' }, h('h3', {}, 'Knowledge check'), badge), qb); el.append(card);
@@ -554,32 +601,34 @@ function lessonPages(l) {
   const simple = LML.mode() === 'simple' && !!l.simple; const P = [];
   const page = (key, label, render) => P.push({ key, label, render });
   const sec = (el, key, icon, title, ...kids) => { const s = section(key, icon, title, ...kids); el.append(s); return s; };
-  const playPage = () => page('play', '🧪 ' + (simple ? 'Try it' : 'Playground'), el => {
-    const box = h('div', { class: 'pg' }, h('div', { class: 'pgtitle' }, simple ? 'Play with it' : l.play.title || 'Playground'), simple ? h('div', { class: 'callout', html: '👉 ' + l.simple.try }) : h('div', { class: 'small muted', html: l.play.desc || '' }));
+  const playPage = () => page('play', simple ? 'Try it' : 'Playground', el => {
+    const box = h('div', { class: 'pg' }, h('div', { class: 'pgtitle' }, simple ? 'Play with it' : l.play.title || 'Playground'), simple ? h('div', { class: 'callout', html: l.simple.try }) : h('div', { class: 'small muted', html: l.play.desc || '' }));
     const body = h('div'); box.append(body); sec(el, 'play', '🧪', simple ? 'Try it yourself' : 'Playground', box);
     try { l.play.mount(body); } catch (e) { console.error(e); body.append(ui.callout('Playground error: ' + esc(e.message), 'bad')); }
   });
-  if (l.simple) page('story', '💡 Story', el => { sec(el, 'plain', '💡', 'In plain English', LML.plainStory(l)); if (!simple && l.simple.words) sec(el, 'words', '🗣️', 'Words you\'ll hear', LML.plainWords(l)); });
+  const storyPage = label => page('story', label, el => { sec(el, 'plain', '💡', 'In plain English', LML.plainStory(l)); if (!simple && l.simple.words) sec(el, 'words', '🗣️', 'Words you\'ll hear', LML.plainWords(l)); });
+  if (l.simple && simple) storyPage('Story');
   if (simple) {
-    if (l.simple.words) page('words', '🗣️ Words', el => sec(el, 'words', '🗣️', 'Words you\'ll hear', h('p', { class: 'muted' }, 'Tap a card to see what the word means.'), LML.plainWords(l)));
+    if (l.simple.words) page('words', 'Words', el => sec(el, 'words', '🗣️', 'Words you\'ll hear', h('p', { class: 'muted' }, 'Tap a card to see what the word means.'), LML.plainWords(l)));
     if (l.play) playPage();
-    page('check', '✅ Quick check', el => {
+    page('check', 'Quick check', el => {
       sec(el, 'check', '✅', 'Quick check', LML.buildCheck(l, () => mark(l, 'simple')));
-      sec(el, 'more', '🚀', 'Ready for more?', h('div', { class: 'card' }, h('p', {}, 'The technical version adds the full explanation, architecture diagrams, real code and hands-on challenges.'), ui.btn('🛠 Show me the technical lesson', () => LML.setMode('full'))));
+      sec(el, 'more', '🚀', 'Ready for more?', h('div', { class: 'card' }, h('p', {}, 'The technical version adds the full explanation, architecture diagrams, real code and hands-on challenges.'), ui.btn('Show me the technical lesson', () => LML.setMode('full'))));
     });
     return P;
   }
-  page('concept', '📖 Concept', el => { sec(el, 'concept', '📖', 'The concept', h('div', { html: l.learn })); if (l.uses && l.uses.length) sec(el, 'uses', '🧭', 'Where you\'ll see it', useGrid(l)); });
-  if (l.example) page('example', '🔍 Example', el => sec(el, 'example', '🔍', 'Worked example', h('div', { html: l.example })));
+  page('concept', 'Concept', el => { sec(el, 'concept', '📖', 'The concept', h('div', { html: l.learn })); if (l.uses && l.uses.length) sec(el, 'uses', '🧭', 'Where you\'ll see it', useGrid(l)); });
+  if (l.simple) storyPage('Plain English');
+  if (l.example) page('example', 'Example', el => sec(el, 'example', '🔍', 'Worked example', h('div', { html: l.example })));
   const im = l.impl || {};
   const implPage = (key, label, where) => page(key, label, el => LML.buildImpl(l, where, key).forEach(s => sec(el, s.key, s.icon, s.title, s.el)));
-  if (im.deep) implPage('deep', '🔬 Deep dive', 'before');
-  if (im.diagrams && im.diagrams.length) implPage('arch', '🏗️ Architecture', 'before');
+  if (im.deep) implPage('deep', 'Deep dive', 'before');
+  if (im.diagrams && im.diagrams.length) implPage('arch', 'Architecture', 'before');
   if (l.play) playPage();
-  if ((im.code && im.code.length) || (im.steps && im.steps.length)) implPage('build', '💻 Code', 'after');
-  if ((im.pitfalls && im.pitfalls.length) || (im.prod && im.prod.length)) implPage('prod', '⚠️ Production', 'after');
-  page('tasks', '🎯 Tasks', el => { const s = sec(el, 'tasks', '🎯', 'Your tasks'); const t = chipTabs(s, taskItems(l)); t.btns.forEach((b, i) => { const it = taskItems(l)[i]; if (it.done()) b.classList.add('ok'); }); });
-  if (l.recap && l.recap.length) page('recap', '📝 Recap', el => sec(el, 'recap', '📝', 'Recap', h('ul', { class: 'recap' }, l.recap.map(r => h('li', { html: r })))));
+  if ((im.code && im.code.length) || (im.steps && im.steps.length)) implPage('build', 'Code', 'after');
+  if ((im.pitfalls && im.pitfalls.length) || (im.prod && im.prod.length)) implPage('prod', 'Production', 'after');
+  page('tasks', 'Tasks', el => { const s = sec(el, 'tasks', '🎯', 'Your tasks'); const t = chipTabs(s, taskItems(l)); t.btns.forEach((b, i) => { const it = taskItems(l)[i]; if (it.done()) b.classList.add('ok'); }); });
+  if (l.recap && l.recap.length) page('recap', 'Recap', el => sec(el, 'recap', '📝', 'Recap', h('ul', { class: 'recap' }, l.recap.map(r => h('li', { html: r })))));
   return P;
 }
 LML.lessonPages = l => lessonPages(l).map(p => p.key);
@@ -598,7 +647,7 @@ function renderLesson(l, pageKey) {
     steps.forEach(s => stepper.append(s));
     const box = h('div'); const nav = h('div', { class: 'navpair' });
     view.append(h('div', { class: 'lhead' },
-      h('div', { class: 'crumb' }, h('a', { href: '#/' }, 'Home'), ' › ', l.module.icon + ' ' + l.module.title, ' › Lesson ' + l.num),
+      h('div', { class: 'crumb' }, h('a', { href: '#/' }, 'Home'), ' › ', l.module.title, ' › Lesson ' + l.num),
       h('h1', {}, l.title), simple ? null : h('div', { class: 'tagline' }, l.tagline),
       h('div', { class: 'row' }, status, h('span', { class: 'muted small' }, '⏱ ' + (simple ? '5 min' : l.time || '20 min')), l.simple ? modeSwitch() : null)),
       h('div', { class: 'toc' }, stepper, h('div', { class: 'pbar' }, bar)), box, nav);
@@ -622,61 +671,140 @@ function renderLesson(l, pageKey) {
     h('a', { class: 'nx primary', href: nextHref }, h('small', {}, nextP ? 'Page ' + (i + 2) + ' of ' + s.pages.length + ' →' : nextL ? 'Next lesson →' : 'Finished!'), nextP ? nextP.label : nextL ? nextL.title : 'See your roadmap'));
 }
 
-function modeSwitch() { return ui.seg([['simple', '🌱 Plain English'], ['full', '🛠 Technical']], LML.mode(), LML.setMode); }
+function modeSwitch() { return ui.seg([['full', 'Technical'], ['simple', 'Plain English']], LML.mode(), LML.setMode); }
 function firstIncomplete() { return LML.flat.find(l => !lessonState(l).complete) || LML.flat[0]; }
-function renderHome() {
-  const view = document.getElementById('view'); view.innerHTML = '';
-  const totalDone = LML.flat.filter(l => lessonState(l).complete).length; const next = firstIncomplete();
-  const easy = LML.mode() === 'simple';
-  view.append(h('div', { class: 'hero' },
-    h('h1', {}, easy ? 'Understand AI — no tech background needed' : 'Learn AI Engineering — by doing'),
-    h('p', {}, easy ? 'Short animated stories, everyday comparisons and things you can click. Each lesson takes about five minutes and ends with one friendly question. Switch to Technical whenever you are ready for the details and code.' : 'From vectors and gradient descent to RAG, agents, evals and prompt-injection defence: concepts, live playgrounds, deep dives, architecture diagrams, real code, tasks and three capstone builds. The playgrounds run in your browser — no setup, no accounts.'),
-    h('div', { class: 'row' }, h('a', { class: 'btn', href: '#/lesson/' + next.id }, totalDone ? 'Continue: ' + next.title : 'Start learning →'), h('a', { class: 'btn', style: { background: 'rgba(255,255,255,.18)', color: '#fff' }, href: '#/roadmap' }, 'Roadmap & projects'))));
-  view.append(h('div', { class: 'row' }, h('b', {}, 'I want:'), modeSwitch()));
-  if (LML.homeStory) view.append(h('div', { class: 'card' }, h('h3', {}, '🎬 What happens when you ask an AI a question?'), LML.homeStory()));
-  view.append(h('div', { class: 'row' }, ui.stat('Lessons done', totalDone + ' / ' + LML.flat.length), ui.stat('Modules', LML.modules.length), ui.stat('Playgrounds', LML.flat.filter(l => l.play).length), ui.stat('Code lessons', LML.flat.filter(l => l.impl).length)));
-  view.append(h('h2', { style: { marginTop: '24px' } }, 'Modules'));
-  view.append(h('div', { class: 'modgrid' }, LML.modules.map(m => {
-    const d = m.lessons.filter(l => lessonState(l).complete).length;
-    return h('a', { class: 'card modcard', href: '#/lesson/' + m.lessons[0].id },
-      h('div', { class: 'mi' }, m.icon), h('h3', {}, m.num + '. ' + m.title), h('div', { class: 'small muted', style: { minHeight: '3.4em' } }, m.blurb),
-      h('div', { class: 'pbar' }, h('i', { style: { width: (d / m.lessons.length * 100) + '%' } })), h('div', { class: 'small muted' }, d + ' / ' + m.lessons.length + ' lessons'));
-  })));
-  view.append(h('h2', { style: { marginTop: '28px' } }, easy ? 'Where to start' : 'Two ways to take this course'));
-  view.append(easy ? h('div', { class: 'card' },
-    h('div', { class: 'pathrow' }, h('b', {}, 'Just curious'), h('div', {}, 'Start with Module 3 (how chatbots work), then Module 7 (safety and privacy).')),
-    h('div', { class: 'pathrow' }, h('b', {}, 'Use AI at work'), h('div', {}, 'Module 4: prompting, searching your own documents, and AI assistants that take actions.')),
-    h('div', { class: 'pathrow' }, h('b', {}, 'Go deeper'), h('div', {}, 'Go in order from Module 1, and switch to Technical when a topic grabs you.'))) : h('div', { class: 'card' },
-    h('div', { class: 'pathrow' }, h('b', {}, 'Builder path'), h('div', { html: '<b>Recommended if you are a developer.</b> Start with Module 4 (building apps: prompting → RAG → agents → evals), then add Module 6 (production). Dip into Modules 1–3 whenever you want to understand <i>why</i> something behaves the way it does.' })),
-    h('div', { class: 'pathrow' }, h('b', {}, 'Classic path'), h('div', { html: 'Go in order, 1 → 7. Foundations first, then deep learning, how LLMs work, and then building. Slower start, but every later idea will feel obvious.' }))));
+function lastVisit() {
+  const v = store.get('last', null); const m = v && v.match(/^#\/lesson\/([^\/]+)/);
+  return m && LML.byId[m[1]] && LML.byId[m[1]].learn ? { href: v, lesson: LML.byId[m[1]] } : null;
+}
+const doneIn = m => m.lessons.filter(l => lessonState(l).complete).length;
+function lessonLink(l, cur) {
+  const s = lessonState(l);
+  return h('a', { class: 'navlink' + (cur === l.id ? ' active' : '') + (s.complete ? ' done' : s.done ? ' part' : ''), href: '#/lesson/' + l.id, onclick: closeDrawer }, h('span', { class: 'dot' }, s.complete ? '✓' : ''), l.title);
 }
 
+/* ---------- home: deliberately simple ---------- */
+function renderHome() {
+  const view = document.getElementById('view');
+  const wasOpen = new Set([...view.querySelectorAll('details[data-mod][open]')].map(d => d.dataset.mod)); // keep dropdowns open when redrawing
+  view.innerHTML = '';
+  const total = LML.flat.length, done = LML.flat.filter(l => lessonState(l).complete).length;
+  const last = lastVisit(); const next = last || { href: '#/lesson/' + firstIncomplete().id, lesson: firstIncomplete() };
+  view.append(h('div', { class: 'hero' },
+    h('h1', {}, 'Learn AI, one step at a time'),
+    h('p', {}, 'Short lessons with pictures, hands-on playgrounds and tasks. Start with the basics or jump to any topic.'),
+    h('div', { class: 'row' }, h('a', { class: 'btn', href: next.href }, last ? 'Continue: ' + next.lesson.title + ' →' : 'Start learning →'), h('a', { class: 'btn ghost', href: '#/roadmap' }, 'Roadmap'))));
+  view.append(h('div', { class: 'homebar' },
+    h('div', { class: 'homeprog' }, h('div', { class: 'small muted' }, done + ' of ' + total + ' lessons done'), h('div', { class: 'pbar' }, h('i', { style: { width: (total ? done / total * 100 : 0) + '%' } }))),
+    modeSwitch()));
+  if (LML.homeStory) {
+    const body = h('div'); const d = h('details', { class: 'acc' }, h('summary', {}, h('span', { class: 'acc-title' }, 'Watch: what happens when you ask an AI a question?')), body);
+    d.addEventListener('toggle', () => { if (d.open && !body.firstChild) body.append(LML.homeStory()); });
+    view.append(d);
+  }
+  view.append(h('h2', { class: 'homeh' }, 'Modules'));
+  LML.modules.forEach(m => {
+    const d = doneIn(m);
+    view.append(h('details', { class: 'acc', 'data-mod': m.id, open: wasOpen.has(m.id) },
+      h('summary', {}, h('span', { class: 'acc-num' }, modNum(m)), h('span', { class: 'acc-title' }, m.title), h('span', { class: 'mini' }, h('i', { style: { width: (m.lessons.length ? d / m.lessons.length * 100 : 0) + '%' } })), h('span', { class: 'acc-meta' }, d + ' / ' + m.lessons.length)),
+      h('p', { class: 'small muted' }, m.blurb), h('div', { class: 'acc-list' }, m.lessons.map(l => lessonLink(l))),
+      hasProgress(m) ? h('div', { class: 'acc-reset' }, ui.btn('Reset module progress', () => askResetModule(m), 'sec sm bad')) : null));
+  });
+}
+
+/* ---------- sidebar: collapsible modules, resizable, hideable; a drawer on phones ---------- */
+const openMods = new Set(); let autoOpened = null;
+const SIDE_W = 292;
+/* simple line icons (follow the text colour) */
+const ICONS = {
+  settings: 'M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
+  moon: 'M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z',
+  sun: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6L19 19M5 19l1.4-1.4M17.6 6.4L19 5',
+  contrast: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 3v18M12 7h4M12 12h6M12 17h4',
+  collapse: 'M11 17l-5-5 5-5M18 17l-5-5 5-5',
+  menu: 'M4 7h16M4 12h16M4 17h16',
+  close: 'M6 6l12 12M18 6L6 18',
+  map: 'M9 4L3 6v14l6-2 6 2 6-2V4l-6 2zM9 4v14M15 6v14',
+};
+const icon = name => sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: ICONS[name] }));
+const modNum = m => String(m.num).padStart(2, '0');
+function iconBtn(label, title, fn, cls = '') { return h('button', { class: 'icb ' + cls, type: 'button', title, 'aria-label': title, onclick: fn }, label); }
 function renderSide() {
   const side = document.getElementById('side'); const cur = (location.hash.match(/^#\/lesson\/([^\/]+)/) || [])[1];
-  const q = (side.querySelector('.search') || {}).value || ''; const hadFocus = document.activeElement && document.activeElement.classList && document.activeElement.classList.contains('search');
+  const scroll = side.scrollTop;
   side.innerHTML = '';
-  const total = LML.flat.length, done = LML.flat.filter(l => lessonState(l).complete).length;
-  const search = h('input', { class: 'search', type: 'search', placeholder: 'Search lessons…', value: q, oninput: renderSide });
-  side.append(h('a', { class: 'brand', href: '#/' }, 'AI Engineer ', h('span', {}, 'Academy')), h('div', { class: 'sub' }, 'Interactive course · runs in your browser'), h('div', { style: { marginBottom: '10px' } }, modeSwitch()), search,
+  if (cur && cur !== autoOpened && LML.byId[cur] && LML.byId[cur].module) { openMods.add(LML.byId[cur].module.id); autoOpened = cur; }
+  const total = LML.flat.length, done = LML.flat.filter(l => lessonState(l).complete).length; const dark = document.documentElement.dataset.theme === 'dark';
+  side.append(
+    h('div', { class: 'side-head' }, h('a', { class: 'brand', href: '#/', onclick: closeDrawer }, 'AI Engineer ', h('span', {}, 'Academy')),
+      h('div', { class: 'side-icons' }, iconBtn(icon('settings'), 'Settings', openSettings), iconBtn(icon(dark ? 'sun' : 'moon'), dark ? 'Light theme' : 'Dark theme', toggleTheme), iconBtn(icon('collapse'), 'Hide sidebar', () => setSideHidden(true), 'desktop-only'))),
+    h('div', { class: 'side-mode' }, modeSwitch()),
     h('div', { class: 'pbar' }, h('i', { style: { width: (total ? done / total * 100 : 0) + '%' } })), h('div', { class: 'ptxt' }, h('span', {}, done + ' / ' + total + ' lessons'), h('span', {}, Math.round(total ? done / total * 100 : 0) + '%')));
-  const ql = q.trim().toLowerCase();
   LML.modules.forEach(m => {
-    const ls = m.lessons.filter(l => !ql || (l.title + ' ' + l.tagline).toLowerCase().includes(ql)); if (!ls.length) return;
-    side.append(h('div', { class: 'navmod' }, h('span', {}, m.icon + ' ' + m.num + '. ' + m.title)));
-    ls.forEach(l => { const s = lessonState(l); side.append(h('a', { class: 'navlink' + (cur === l.id ? ' active' : '') + (s.complete ? ' done' : s.done ? ' part' : ''), href: '#/lesson/' + l.id, onclick: () => side.classList.remove('open') }, h('span', { class: 'dot' }, s.complete ? '✓' : ''), l.title)); });
+    const d = h('details', { class: 'navacc', open: openMods.has(m.id) }, h('summary', {}, h('span', { class: 'acc-num' }, modNum(m)), h('span', { class: 'acc-title' }, m.title), h('span', { class: 'acc-meta' }, doneIn(m) + '/' + m.lessons.length)), m.lessons.map(l => lessonLink(l, cur)));
+    d.addEventListener('toggle', () => (d.open ? openMods.add(m.id) : openMods.delete(m.id)));
+    side.append(d);
   });
-  side.append(h('a', { class: 'navlink' + (location.hash === '#/roadmap' ? ' active' : ''), style: { marginTop: '12px' }, href: '#/roadmap' }, '🗺️ Roadmap & projects'));
-  side.append(h('div', { class: 'sidefoot' }, ui.btn('Settings', openSettings, 'sec sm'), ui.btn(document.documentElement.dataset.theme === 'dark' ? '☀ Light' : '☾ Dark', toggleTheme, 'sec sm')));
-  if (hadFocus) { search.focus(); search.setSelectionRange(q.length, q.length); }
+  side.scrollTop = scroll;
+}
+const sideWidth = () => M.clamp(+store.get('sideW', SIDE_W) || SIDE_W, 220, 480);
+function applySide() {
+  document.body.classList.toggle('side-hidden', !!store.get('sideHidden', false));
+  document.documentElement.style.setProperty('--side', sideWidth() + 'px');
+}
+const refit = () => window.dispatchEvent(new Event('resize'));
+function setSideHidden(v) { store.set('sideHidden', v); applySide(); refit(); }
+function setSideWidth(w) { store.set('sideW', M.clamp(Math.round(w), 220, 480)); applySide(); }
+function closeDrawer() { const s = document.getElementById('side'); if (s) s.classList.remove('open'); document.body.classList.remove('drawer'); }
+function toggleDrawer() { document.body.classList.toggle('drawer', document.getElementById('side').classList.toggle('open')); }
+function buildChrome() {
+  const app = document.querySelector('.app'); if (!app) return;
+  const rz = h('div', { class: 'resizer', role: 'separator', tabindex: '0', 'aria-orientation': 'vertical', 'aria-label': 'Resize sidebar: drag, or use the left and right arrow keys', title: 'Drag to resize · double-click to reset' });
+  let drag = false;
+  rz.addEventListener('pointerdown', e => { drag = true; try { rz.setPointerCapture(e.pointerId); } catch (_) {} document.body.classList.add('resizing'); e.preventDefault(); });
+  rz.addEventListener('pointermove', e => { if (drag) setSideWidth(e.clientX); });
+  const end = () => { if (!drag) return; drag = false; document.body.classList.remove('resizing'); refit(); };
+  rz.addEventListener('pointerup', end); rz.addEventListener('pointercancel', end);
+  rz.addEventListener('dblclick', () => { setSideWidth(SIDE_W); refit(); });
+  rz.addEventListener('keydown', e => { const d = e.key === 'ArrowLeft' ? -16 : e.key === 'ArrowRight' ? 16 : 0; if (d) { e.preventDefault(); e.stopPropagation(); setSideWidth(sideWidth() + d); refit(); } });
+  app.append(rz, iconBtn(icon('menu'), 'Show sidebar', () => setSideHidden(false), 'sideopen'), h('div', { class: 'backdrop', onclick: closeDrawer }));
+  const bar = document.querySelector('.topbar');
+  if (bar) bar.append(h('span', { style: { flex: 1 } }), iconBtn(icon('map'), 'Roadmap', () => { location.hash = '#/roadmap'; }), iconBtn(icon('settings'), 'Settings', openSettings), iconBtn(icon('contrast'), 'Switch theme', toggleTheme));
 }
 
 function openSettings() {
-  const key = h('input', { type: 'text', placeholder: 'sk-ant-… (optional)', style: { width: '100%' }, value: store.get('apikey', '') });
-  const model = h('input', { type: 'text', style: { width: '100%' }, value: store.get('model', 'claude-haiku-5-5') });
+  closeDrawer();
+  const drafts = {}; Object.keys(PROVIDERS).forEach(p => { drafts[p] = { key: LML.llm.key(p), model: LML.llm.model(p) }; });
+  let cur = LML.llm.provider();
+  const provider = h('select', { style: { width: '100%' }, 'aria-label': 'API provider' }, Object.entries(PROVIDERS).map(([id, p]) => h('option', { value: id }, p.name)));
+  const key = h('input', { type: 'password', autocomplete: 'off', style: { width: '100%' }, 'aria-label': 'API key' });
+  const model = h('input', { type: 'text', style: { width: '100%' }, 'aria-label': 'Model' });
+  const note = h('p', { class: 'small muted' });
+  const keep = () => { drafts[cur] = { key: key.value.trim(), model: model.value.trim() || PROVIDERS[cur].model }; };
+  const show = () => { const p = PROVIDERS[cur]; provider.value = cur; key.value = drafts[cur].key; key.placeholder = p.hint; model.value = drafts[cur].model; note.textContent = 'The key is stored only in this browser and is sent only to ' + p.host + ' when you click such a button.'; };
+  provider.addEventListener('change', () => { keep(); cur = provider.value; show(); });
+  show();
+  const save = () => { keep(); show(); store.set('provider', cur); Object.entries(drafts).forEach(([p, d]) => { store.set(slot('apikey', p), d.key); store.set(slot('model', p), d.model); }); LML.toast('Saved'); };
+  /* reset one module: only modules with saved progress are listed */
+  const started = LML.modules.filter(hasProgress); const here = session && LML.byId[session.id].module;
+  const modSel = ui.select(started.map(m => [m.id, modNum(m) + ' · ' + m.title]), started.includes(here) ? here.id : started[0] && started[0].id);
+  modSel.setAttribute('aria-label', 'Module to reset');
+  const modReset = h('div', { class: 'row modreset' }, modSel, ui.btn('Reset module', () => {
+    const m = started.find(x => x.id === modSel.value); if (!m || !askResetModule(m)) return;
+    modSel.selectedOptions[0].remove(); started.splice(started.indexOf(m), 1); paintReset();
+  }, 'sec bad'));
+  const noProgress = h('p', { class: 'small muted' }, 'No saved progress yet.');
+  const paintReset = () => { modReset.style.display = started.length ? '' : 'none'; noProgress.style.display = started.length ? 'none' : ''; };
+  paintReset();
   modal([h('h2', {}, 'Settings'),
-    h('p', { class: 'small muted' }, 'Everything works without a key. If you add an Anthropic API key, a few playgrounds (prompting, structured outputs) get a "Run on a real model" button. The key is stored only in this browser and is sent only to api.anthropic.com when you click such a button.'),
-    h('label', { class: 'small' }, 'API key'), key, h('label', { class: 'small' }, 'Model'), model,
-    h('div', { class: 'row' }, ui.btn('Save', () => { store.set('apikey', key.value.trim()); store.set('model', model.value.trim() || 'claude-haiku-5-5'); LML.toast('Saved'); }), ui.btn('Reset all progress', () => { if (confirm('Erase all course progress?')) { progress = {}; store.set('progress', {}); reload(); LML.toast('Progress reset'); } }, 'sec bad'))]);
+    h('p', { class: 'small muted' }, 'Everything works without a key. If you add an API key, a few playgrounds (prompting, structured outputs) get a "Run on a real model" button.'),
+    h('label', { class: 'small' }, 'Provider'), provider,
+    h('label', { class: 'small' }, 'API key'), key, ui.toggle('Show key', false, v => { key.type = v ? 'text' : 'password'; }), h('div', {}, h('label', { class: 'small' }, 'Model')), model, note,
+    h('div', { class: 'row' }, ui.btn('Save', save)),
+    h('h3', { class: 'sethead' }, 'Progress'),
+    h('p', { class: 'small muted' }, 'Saved automatically in this browser.'),
+    modReset, noProgress,
+    h('div', { class: 'row' }, ui.btn('Reset all progress', () => { if (confirm('Erase all course progress?')) { progress = {}; store.set('progress', {}); store.del('last'); reload(); started.length = 0; paintReset(); LML.toast('Progress reset'); } }, 'sec bad'))]);
 }
 function toggleTheme() { const d = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = d; store.set('theme', d); reload(); }
 
@@ -684,7 +812,8 @@ function route() {
   const hash = location.hash.slice(1) || '/'; const m = hash.match(/^\/lesson\/([^\/]+)(?:\/([\w-]+))?$/);
   const lesson = m && LML.byId[m[1]] && LML.byId[m[1]].learn ? LML.byId[m[1]] : null;
   if (!(lesson && session && session.id === lesson.id)) { runCleanups(); session = null; updateLessonStatus = null; }
-  if (lesson) renderLesson(lesson, m[2]);
+  closeDrawer();
+  if (lesson) { renderLesson(lesson, m[2]); store.set('last', location.hash); }
   else if (hash === '/roadmap' && LML.pages.roadmap) { const v = document.getElementById('view'); v.innerHTML = ''; LML.pages.roadmap(v); }
   else renderHome();
   renderSide(); window.scrollTo(0, 0);
@@ -693,10 +822,18 @@ function reload() { runCleanups(); session = null; route(); }
 
 LML.start = () => {
   const qm = new URLSearchParams(location.search).get('mode'); if (qm === 'simple' || qm === 'full') store.set('mode', qm);
-  rebuildFlat(); LML.attachImpls(); progress = store.get('progress', {});
+  rebuildFlat(); LML.attachImpls(); progress = loadProgress();
+  /* another tab saved or reset progress: pick it up, so this tab does not write the old state back */
+  window.addEventListener('storage', e => {
+    if (e.key !== 'lml.progress') return;
+    progress = loadProgress(); renderSide(); updateLessonStatus && updateLessonStatus();
+    if (!session && location.hash !== '#/roadmap') renderHome();
+  });
   const saved = store.get('theme', null) || (window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
   document.documentElement.dataset.theme = saved;
-  document.getElementById('menuBtn').onclick = () => document.getElementById('side').classList.toggle('open');
+  applySide(); buildChrome();
+  document.getElementById('menuBtn').onclick = toggleDrawer;
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeDrawer(); const md = document.getElementById('modal'); if (md) md.classList.add('hidden'); } });
   window.addEventListener('hashchange', route);
   document.addEventListener('keydown', e => {
     if (!session || e.altKey || e.ctrlKey || e.metaKey || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;

@@ -69,7 +69,7 @@ Every later push to `main` or `master` redeploys. The workflow ([`.github/workfl
 ## 🔐 Privacy and the optional API key
 
 - Progress, theme and mode are stored only in your browser (`localStorage`). There is no tracking and no server.
-- Everything works without an API key. If you add an Anthropic API key in **Settings**, the prompting and structured-outputs playgrounds can call a real model. The key stays in your browser and is sent only to `api.anthropic.com` when you press the run button. Usage is billed to your account.
+- Everything works without an API key. If you add a key in **Settings** for **Groq** (the default), **Google AI Studio** or **Anthropic**, the prompting and structured-outputs playgrounds can call a real model. The key stays in your browser and is sent only to the provider you chose when you press the run button. Usage counts against your account with that provider.
 - All project sites under one `github.io` account share browser storage, so only add a key if you trust the other pages on that account.
 - Never commit API keys to the repository.
 

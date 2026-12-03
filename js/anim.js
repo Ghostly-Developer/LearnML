@@ -59,7 +59,7 @@ LML.plainStory = l => {
   return h('div', {},
     h('p', { class: 'hook', html: s.hook }),
     h('div', { class: 'analogy' }, h('div', { class: 'aicon' }, s.like[0]), h('div', {}, h('div', { class: 'alabel' }, 'Think of it like this'), h('div', { html: s.like[1] }))),
-    h('h3', {}, '🎬 Watch how it works'), ui.story(s.cast, s.story),
+    h('h3', {}, 'Watch how it works'), ui.story(s.cast, s.story),
     s.why ? h('div', { class: 'callout good', html: '<b>Why it matters to you:</b> ' + s.why }) : null);
 };
 LML.plainWords = l => h('div', { class: 'usegrid' }, (l.simple.words || []).map(w => h('button', { class: 'flip', type: 'button', onclick: e => e.currentTarget.classList.toggle('open') }, h('b', {}, w[0]), h('span', { class: 'tap' }, 'tap to explain'), h('span', { class: 'mean', html: w[1] }))));
@@ -75,9 +75,9 @@ LML.buildCheck = (l, onOk) => {
 /* ---------- celebration ---------- */
 LML.celebrate = () => {
   if (reduced() || !document.body.animate) return;
-  const icons = ['🎉', '✨', '⭐', '🎊', '💜'];
+  const colors = ui.theme().cat;
   for (let i = 0; i < 28; i++) {
-    const p = h('div', { class: 'confetti' }, icons[i % icons.length]); document.body.append(p);
+    const p = h('div', { class: 'confetti', style: { background: colors[i % colors.length] } }); document.body.append(p);
     const x = Math.random() * 100;
     const a = p.animate([{ transform: 'translate(0,-40px) rotate(0)', left: x + 'vw', opacity: 1 }, { transform: `translate(${(Math.random() - .5) * 200}px,105vh) rotate(${Math.random() * 720}deg)`, left: x + 'vw', opacity: .2 }], { duration: 1600 + Math.random() * 1400, easing: 'cubic-bezier(.3,.6,.6,1)' });
     a.onfinish = () => p.remove(); setTimeout(() => p.remove(), 3500);

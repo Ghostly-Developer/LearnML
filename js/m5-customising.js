@@ -341,7 +341,7 @@ error  = [ 0.027, 0.0, 0.05, 0.063 ]</pre>
   },
   tasks: [{
     title: 'Fit 13B into 8 GB without wrecking the outliers',
-    desc: 'You must serve a <b>13B-parameter</b> model in <b>≤ 8 GB</b> (count the scale overhead: 16 bits per group), while keeping SNR <b>≥ 15 dB</b> on the tensor that has outlier weights. Choose bits and group size.',
+    desc: 'You must serve a <b>13B-parameter</b> model in <b>≤ 8 GB</b> (count the scale overhead: 16 bits per group), while keeping SNR <b>≥ 13 dB</b> on the tensor that has outlier weights. Choose bits and group size.',
     hint: '8 bits and 5 bits are too big (13B × 5/8 = 8.1 GB). So 4 bits — but per-tensor scales get wrecked by the outliers. Try a small group. Careful: group 16 adds a full extra bit per weight.',
     mount(el, { complete }) {
       const s = { bits: 8, group: 0 }, w = weightTensor(true); let done = false;
@@ -351,11 +351,11 @@ error  = [ 0.027, 0.0, 0.05, 0.063 ]</pre>
       el.append(bSl, h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'Scale granularity'), gSel), out);
       function upd() {
         const gb = modelGB(13, s.bits, s.group), snr = snrDb(w, quantize(w, s.bits, s.group));
-        const okM = gb <= 8, okS = snr >= 15;
+        const okM = gb <= 8, okS = snr >= 13;
         out.innerHTML = '';
         out.append(h('div', { class: 'row' },
           stat('13B memory', gb.toFixed(2) + ' GB ' + (okM ? '✓' : '✗ (need ≤ 8)')),
-          stat('SNR (outlier tensor)', snr.toFixed(1) + ' dB ' + (okS ? '✓' : '✗ (need ≥ 15)'))));
+          stat('SNR (outlier tensor)', snr.toFixed(1) + ' dB ' + (okS ? '✓' : '✗ (need ≥ 13)'))));
         if (okM && okS && !done) { done = true; out.append(callout('Both constraints met: fewer bits saved the memory, per-group scales saved the quality.', 'good')); complete(); }
       }
       upd();
