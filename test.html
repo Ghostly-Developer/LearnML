@@ -1,0 +1,59 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>smoke test</title><link rel="stylesheet" href="css/style.css"></head>
+<body>
+<div id="side"></div><div id="view"></div><div id="toast"></div><div id="modal"></div>
+<pre id="out">RUNNING</pre>
+<script>
+window.__errs = [];
+window.__needImpl = new URLSearchParams(location.search).get('needimpl') === '1';
+window.addEventListener('error', e => window.__errs.push('GLOBAL: ' + e.message + ' @' + (e.filename||'').split('/').pop() + ':' + e.lineno));
+</script>
+<script src="js/core.js"></script><script src="js/anim.js"></script><script src="js/simple/s1.js"></script><script src="js/simple/s2.js"></script><script src="js/simple/s3.js"></script>
+<script>
+// load only requested modules: test.html?mod=1,2  (default all)
+const want = (new URLSearchParams(location.search).get('mod') || '1,2,3,4b,5,6,7,8').split(',');
+// '4' = m4-building only, '4b' = m4-building + m4b-building (loaded in order)
+const files = {1:['m1-foundations','impl/i1'],2:['m2-deep-learning','impl/i2'],3:['m3-llms','impl/i3'],4:['m4-building','impl/i4a'],'4b':['m4-building','m4b-building','impl/i4a','impl/i4b'],5:['m5-customising','impl/i5'],6:['m6-production','impl/i6'],7:['m7-security','impl/i7'],8:['m8-capstone']};
+const list = []; want.forEach(n => (files[n]||[]).forEach(f => list.push(f)));
+let pending = list.length;
+function done(){ if(--pending===0) run(); }
+list.forEach(f => { const s=document.createElement('script'); s.async=false; s.src='js/'+f+'.js'; s.onload=done; s.onerror=()=>{ if(f!=='m4b-building' && !f.startsWith('impl/')) window.__errs.push('MISSING FILE '+f); done(); }; document.body.append(s); });
+
+function run(){
+  const out = []; const errs = window.__errs;
+  LML.rebuild(); LML.attachImpls();
+  const lessons = []; LML.modules.forEach(m => m.lessons.forEach(l => lessons.push(l)));
+  lessons.forEach(l => {
+    const tag = l.id;
+    ['id','title','tagline','learn','example','uses','play','tasks','quiz','recap'].forEach(k => { if (!l[k]) errs.push(tag + ': missing field ' + k); });
+    (l.quiz||[]).forEach((q,i) => { if (!(q.o && q.a>=0 && q.a<q.o.length)) errs.push(tag+': bad quiz '+i); });
+    const mountIn = (what, fn) => {
+      const el = document.createElement('div'); el.style.width='700px'; document.body.append(el);
+      try { fn(el); } catch(e){ errs.push(tag+' '+what+': '+e.message+' | '+(e.stack||'').split('\n')[1]); }
+      // click every button once and nudge every slider to surface runtime errors in handlers
+      try {
+        el.querySelectorAll('input[type=range]').forEach(r => { r.value = r.max; r.dispatchEvent(new Event('input')); r.value = r.min; r.dispatchEvent(new Event('input')); });
+        el.querySelectorAll('button').forEach(b => { if(!/Reset all/.test(b.textContent)) b.click(); });
+        el.querySelectorAll('select').forEach(s => { for (let i=0;i<s.options.length;i++){ s.selectedIndex=i; s.dispatchEvent(new Event('change')); } });
+        el.querySelectorAll('input[type=checkbox]').forEach(c => { c.click(); c.click(); });
+      } catch(e){ errs.push(tag+' '+what+' (interaction): '+e.message+' | '+(e.stack||'').split('\n')[1]); }
+    };
+    if (l.impl) {
+      const im = l.impl; ['deep','diagrams','code','pitfalls','prod'].forEach(k => { if (!im[k] || !im[k].length) errs.push(tag + ': impl missing ' + k); });
+      (im.code||[]).forEach((c,i) => { const vs = typeof c.src === 'string' ? [c.src] : Object.values(c.src||{}); if (!vs.length || vs.some(x => !x || x.length < 20)) errs.push(tag+': impl code '+i+' empty'); });
+      if (!im.debug) errs.push(tag + ': impl missing debug');
+      else { const n = im.debug.src.split(String.fromCharCode(10)).length; [].concat(im.debug.bad).forEach(b => { if (!(b>=1 && b<=n)) errs.push(tag+': debug.bad out of range'); }); }
+      ['before','after'].forEach(w => mountIn('impl-'+w, el => LML.buildImpl(l, w).forEach(s => el.append(s.el))));
+    } else if (window.__needImpl) errs.push(tag + ': no impl content');
+    const sm = l.simple;
+    if (!sm) errs.push(tag + ': no plain-English content');
+    else { const ids = sm.cast.map(c => c[0]); sm.story.forEach((st, i) => { if (!ids.includes(st[1]) || !ids.includes(st[2])) errs.push(tag + ': story step ' + i + ' unknown actor'); });
+      if (!(sm.check && sm.check[1].length >= 2) || !sm.hook || !sm.like || !sm.try || !sm.why || !sm.words) errs.push(tag + ': plain-English fields missing');
+      mountIn('plain', el => el.append(LML.plainStory(l), LML.plainWords(l), LML.buildCheck(l, () => {}))); }
+    if (l.play) mountIn('play', el => l.play.mount(el));
+    (l.tasks||[]).forEach((t,i) => mountIn('task'+i, el => t.mount(el, {complete(){}})));
+  });
+  document.getElementById('out').textContent = 'LESSONS: ' + lessons.length + '\nERRORS: ' + errs.length + '\n' + errs.join('\n');
+}
+</script>
+</body></html>

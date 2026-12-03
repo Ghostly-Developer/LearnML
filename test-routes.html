@@ -1,0 +1,32 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>route test</title><link rel="stylesheet" href="css/style.css"></head>
+<body>
+<div class="app"><header class="topbar"><button id="menuBtn"></button></header><aside class="side" id="side"></aside><main class="main"><div id="view"></div></main></div>
+<div id="toast"></div><div id="modal" class="modal hidden"></div>
+<pre id="out">RUNNING</pre>
+<script>window.__errs=[];window.addEventListener('error',e=>window.__errs.push('GLOBAL: '+e.message+' @'+(e.filename||'').split('/').pop()+':'+e.lineno));</script>
+<script src="js/core.js"></script><script src="js/anim.js"></script><script src="js/m1-foundations.js"></script><script src="js/m2-deep-learning.js"></script><script src="js/m3-llms.js"></script><script src="js/m4-building.js"></script><script src="js/m4b-building.js"></script><script src="js/m5-customising.js"></script><script src="js/m6-production.js"></script><script src="js/m7-security.js"></script><script src="js/m8-capstone.js"></script><script src="js/impl/i1.js"></script><script src="js/impl/i2.js"></script><script src="js/impl/i3.js"></script><script src="js/impl/i4a.js"></script><script src="js/impl/i4b.js"></script><script src="js/impl/i5.js"></script><script src="js/impl/i6.js"></script><script src="js/impl/i7.js"></script><script src="js/simple/s1.js"></script><script src="js/simple/s2.js"></script><script src="js/simple/s3.js"></script><script src="js/roadmap.js"></script>
+<script>
+const MODE = new URLSearchParams(location.search).get('mode') || 'full'; LML.store.set('mode', MODE);
+LML.start();
+const MODS = new URLSearchParams(location.search).get('m'); const routes = [];
+LML.flat.forEach(l => { if (!MODS || MODS.split(',').includes(String(l.module.num))) LML.lessonPages(l).forEach(k => routes.push([l, k])); });
+let i = 0;
+function check() {
+  const [l, k] = routes[i - 1]; const v = document.getElementById('view'); const tag = l.id + '/' + k;
+  const pg = [...v.querySelectorAll('.lpage')].filter(e => e.style.display !== 'none');
+  if (pg.length !== 1) { window.__errs.push(tag + ': visible pages=' + pg.length); return; }
+  const p = pg[0];
+  if (k !== 'play') { p.querySelectorAll('.ftab').forEach(b => b.click()); }
+  const bad = p.querySelectorAll('.callout.bad'); [...bad].filter(b => /(Playground|Task) error/.test(b.textContent)).forEach(b => window.__errs.push(tag + ': ' + b.textContent.slice(0, 140)));
+  const txt = p.textContent; if (txt.length < 40) window.__errs.push(tag + ': empty page');
+  if (/\[object /.test(txt)) window.__errs.push(tag + ': [object] in text');
+  if (k === 'story' && !p.querySelector('.story')) window.__errs.push(tag + ': no animation');
+}
+function step() {
+  if (i > 0) check();
+  if (i >= routes.length) { document.getElementById('out').textContent = 'LESSONS: ' + LML.flat.length + '  PAGES: ' + routes.length + '  MODE: ' + MODE + '\nERRORS: ' + window.__errs.length + '\n' + window.__errs.slice(0, 80).join('\n'); return; }
+  const [l, k] = routes[i++]; document.getElementById('out').textContent = 'RUNNING at ' + i + '/' + routes.length + ' ' + l.id + '/' + k + ' errs=' + window.__errs.length + ' ' + window.__errs.slice(0,6).join(' | '); addEventListener('hashchange', () => setTimeout(step, 15), { once: true }); location.hash = '#/lesson/' + l.id + '/' + k;
+}
+step();
+</script></body></html>

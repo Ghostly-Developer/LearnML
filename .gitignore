@@ -1,0 +1,32 @@
+# Deploy build output
+_site/
+public/
+
+# Secrets and local settings
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.claude/
+
+# Dependencies and caches (in case you run the lesson code samples here)
+node_modules/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Logs, temp files, test leftovers
+*.log
+*.tmp
+_smoke_tmp.ps1
+
+# Editors and operating systems
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini

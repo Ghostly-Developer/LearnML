@@ -1,0 +1,13 @@
+# GitLab Pages deployment (ignored by GitHub; see .github/workflows for GitHub Pages)
+pages:
+  stage: deploy
+  image: node:22-alpine
+  script:
+    - find js -name '*.js' -print0 | xargs -0 -n1 node --check
+    - mkdir -p public
+    - cp -r index.html css js public/
+  artifacts:
+    paths:
+      - public
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH

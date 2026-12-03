@@ -1,0 +1,74 @@
+# Authoring guide — the implementation layer ("Build it")
+
+The course already has 40 lessons (concept, worked example, playground, tasks, quiz). This layer teaches **how to actually implement each concept**: internals, architecture diagrams, real code, pitfalls and production notes. Audience: a backend/API developer moving into AI engineering who wants to build this for real.
+
+Read first: `AUTHORING.md` (platform basics), `js/core.js` (search for `ui.code`, `ui.diagram`, `LML.addImpl`, `LML.buildImpl`, `debugTask`), and the existing lesson file for your module (so you stay consistent with its terminology, numbers and playground; do NOT contradict it and do NOT duplicate its content — go deeper).
+
+## What you write
+One file per assignment under `js/impl/` (e.g. `js/impl/i2.js`), an IIFE calling `LML.addImpl('<lesson-id>', {...})` once per lesson. **Never edit any other file** (not core.js, css, the lesson files, index.html, tests). If you find a bug or factual error in an existing lesson/task, do not fix it — list it in your final report.
+
+```js
+(function () {
+LML.addImpl('rag', {
+  deep:  'HTML (250-450 words)',            // "Under the hood": internals, maths, algorithms, complexity, trade-offs. Not a repeat of the lesson's concept text.
+  diagrams: [ {type:'flow', ...}, {type:'seq', ...} ],   // 1-3 architecture diagrams
+  steps: ['HTML step', ...],                // 4-8 step implementation plan (ordered)
+  code:  [ {title, file, desc, src:{python:'...', typescript:'...'} | src:'...', lang:'python', explain:[['3-7','what lines 3-7 do'], ...]} , ... ],  // 2-4 blocks
+  pitfalls: [['Title','HTML: what goes wrong in real systems and the fix'], ...],     // 3-5
+  prod:  ['HTML checklist item', ...],      // 4-7 production checklist items
+  debug: { title, desc, lang:'python', src:'...', bad: 7 /*1-based line (or array)*/, why:'HTML explanation', hint:'HTML' }  // "find the bug" task
+});
+})();
+```
+All strings that are HTML are inserted as innerHTML → escape `<` `>` `&` in prose as `&lt;` etc. (Code in `src`/`debug.src` is plain text — do NOT escape it.) Use template literals or `'...\n...'` for code; remember backticks/`${}`/backslashes inside JS strings (prefer String.raw or concatenated arrays of lines if code contains backticks). Using `[...].join('\n')` is a safe pattern.
+
+### Diagrams (`ui.diagram`)
+```js
+{ type:'flow', title:'...', caption:'HTML sentence', cols:[ [ {id,label,sub,kind}, ... ], [ ... ] ],   // columns left→right; nodes stack vertically in a column
+  edges:[ [fromId,toId,'label','dashed'?] , ... ], groups:[{label:'Your backend', ids:['a','b']}] }
+// kind: user | service | model | store | external | worker | queue
+{ type:'seq', title:'...', actors:['Client','API','LLM'], msgs:[ ['Client','API','POST /chat'], ['API','LLM','messages + tools'], ['LLM','API','tool_use','dashed'], ['API','API','run tool locally'], ['API','LLM','tool_result'], ['LLM','API','Spans the two actors as a highlighted annotation','note'] ] }
+```
+Rules: node `label` ≤ 21 chars, `sub` ≤ 26, edge labels ≤ 26 (they are clipped). ≤ 5 columns, ≤ 4 nodes per column. Forward edges (left→right) look best; avoid back edges that pass over unrelated nodes. Seq: ≤ 5 actors, ≤ 12 messages; `'dashed'` = return/response, `'note'` = a highlighted annotation spanning the two actors (from,to), messages are auto-numbered. Diagrams must show the REAL production architecture (components, protocols, data stores, trust boundaries via `groups`), not toy boxes. Each diagram gets a `caption` explaining how to read it / the key design decision.
+
+### Code quality bar (most important)
+- **Correct, idiomatic, complete, copy-paste runnable.** Include imports, types, config via environment variables (never hard-code keys), error handling where it matters, and a runnable entry point or usage example. Python 3.11+, type hints, pydantic v2 / FastAPI / numpy / PyTorch 2.x / scikit-learn / sentence-transformers / psycopg 3 / pgvector as appropriate. TypeScript variants: Node 20+, ESM, `zod` for schemas, official SDKs.
+- **Anthropic SDK code:** BEFORE writing any code that calls Claude, invoke the `claude-api` skill (Skill tool) and follow it exactly (SDK usage, tool-use loop, structured outputs, prompt caching, model ids). Current model ids: `claude-fable-5-2`, `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5` (use Sonnet 5.5 as the default in examples, Haiku 5.5 for cheap/fast steps). Anthropic has no embeddings endpoint — use a local `sentence-transformers` model (e.g. `all-MiniLM-L6-v2`, 384 dims) or mention Voyage AI / OpenAI embeddings as the hosted options.
+- First code block = the smallest from-scratch core that shows the algorithm (often pure Python/NumPy, runnable, with the expected printed output in a comment that you verified by running it). Later blocks = production-style versions (service/API layer, database schema/SQL, config, tests).
+- 15-60 lines per block; split bigger things into several blocks with `file` names forming a coherent small project. `explain` ranges are 1-based line numbers within that language's `src`. Provide explain arrays per language if variants differ: `explain:{python:[...], typescript:[...]}`.
+- Provide a `typescript` variant for Module 4 and Module 6 application-level lessons where TS is idiomatic (tool calling, structured outputs with zod, MCP server, RAG API, agents loop). Python-only is fine for ML-internals lessons (modules 1-3, 5).
+- **Verify what you can:** run pure-Python/NumPy snippets (`python` is installed; check `python -c "import numpy"` — if numpy is missing, use pure Python or skip running) and confirm printed claims. For everything else at least `python -m py_compile` / `ast.parse` each Python snippet (extract with a small node/python script from your file, scratch dir only). Do not claim outputs you did not run.
+- `debug`: a realistic bug (8-25 lines) that production engineers actually hit (off-by-one in chunk overlap, comparing embeddings from different models, forgetting to append the assistant tool_use turn, missing await, softmax without max-subtraction, train/test leakage, wrong normalisation, quantisation scale bug, unbounded agent loop...). The bug must be on exactly one line (or a few listed lines), unambiguous once you think, with a hint. Count line numbers carefully (1-based, blank lines count) — the smoke test checks `bad` is in range but cannot check it is the right line, so verify by hand.
+
+### Content bar
+Accurate, current (2026), specific. Real numbers where useful (dimensions, complexities, latency/cost orders of magnitude — label estimates as such). Explain *why* design choices are made and what breaks at scale. Relate to what backend developers know (queues, caches, idempotency, SQL indexes, retries, observability). No filler, no marketing tone, no copying the lesson's own text.
+
+## Testing
+- `node --check js/impl/iN.js`
+- `powershell -NoProfile -File .\test.ps1 N` (N = your module number) must print `ERRORS: 0`. It checks every lesson of your module has all impl fields, mounts all diagrams/code blocks, and clicks everything. (test.ps1 uses the module file + your impl file.)
+- Look at your rendering at least once: headless screenshot, e.g. `msedge --headless=new --disable-gpu --user-data-dir=<tmp> --allow-file-access-from-files --virtual-time-budget=6000 --window-size=1280,5000 --screenshot=<scratch>\x.png "file:///PROJECT_FOLDER/index.html#/lesson/<id>"` and view it (Read tool on the PNG). Check diagrams for overlapping/clipped text and wrong arrows, and that code lines look right.
+- Scratch files go in a temporary folder outside the project, never in the project.
+- Final report: SHORT — lessons done, what you executed to verify, anything unverified, any bugs/errors you noticed in existing lessons.
+
+## Lesson ids per module
+- M1 (`js/impl/i1.js`, **replace the placeholder entirely**): vectors, probability, learning-types, loss, gradient-descent, overfitting
+- M2 (`i2.js`): neural-nets, embeddings, tokenization, attention, cnn-rnn
+- M3 (`i3.js`): pretraining, finetuning, rlhf, sampling, context-window, hallucination, reasoning
+- M4a (`i4a.js`): prompting, structured-outputs, tool-calling, rag, vector-db
+- M4b (`i4b.js`): hybrid-search, agents, mcp, evals, guardrails
+- M5 (`i5.js`): customize-choice, lora, quantization, distillation
+- M6 (`i6.js`): inference-opt, routing, observability, serving, drift
+- M7 (`i7.js`): prompt-injection, privacy, bias-safety
+
+## Suggested content per lesson (guidance — use judgement)
+**M1** vectors: NumPy vectorised similarity search, broadcasting, shapes; matrix mult cost; why normalise. probability: stable softmax/log-softmax (log-sum-exp), Bayes with numpy, sampling from categorical, calibration. learning-types: scikit-learn kNN + KMeans pipeline; train/test split; silhouette; label cost. loss: MSE/MAE/cross-entropy/Huber from scratch + PyTorch equivalents; why cross-entropy for classification. gradient-descent: from-scratch GD + a tiny autograd (Value class) + PyTorch training loop (zero_grad/backward/step), learning-rate schedules, gradient clipping. overfitting: sklearn train/val/test, cross-validation, regularisation, early stopping, data leakage pitfalls.
+**M2** neural-nets: NumPy 2-layer MLP forward/backward, then PyTorch nn.Module training loop; init, batchnorm/dropout notes. embeddings: sentence-transformers encode + cosine search, batching, normalisation, dimensionality/Matryoshka, storing in pgvector. tokenization: from-scratch BPE trainer/encoder, tiktoken-style counting, token-budget guards, cost estimator. attention: scaled dot-product + multi-head + causal mask in NumPy/PyTorch, complexity, KV cache, FlashAttention idea. cnn-rnn: conv2d from scratch, PyTorch CNN, RNN/LSTM cell, why transformers displaced RNNs.
+**M3** pretraining: next-token loss, a tiny bigram/char-level GPT training loop in PyTorch, data pipeline/dedup, scaling-law intuition. finetuning: SFT data format/chat template/loss masking in code, Hugging Face TRL SFTTrainer, eval before/after. rlhf: reward model Bradley-Terry loss in PyTorch, PPO vs DPO (DPO loss in code), reward hacking guards. sampling: temperature/top-k/top-p implementation in NumPy, repetition penalties, beam search, structured decoding. context-window: token counting, sliding window + summarisation memory manager, prompt layout, caching. hallucination: grounding prompt template, citation verification, self-consistency check, logprob-based uncertainty. reasoning: extended thinking API usage (see claude-api skill), self-consistency voting code, verifier loop, budget control.
+**M4a** prompting: prompt templates as code (versioned, typed), few-shot selection, XML-tag structure, prompt tests. structured-outputs: pydantic/zod schema → API → validate → retry-with-error loop, constrained decoding/tool-use-as-schema. tool-calling: the complete tool loop (Python + TS) with correct message history, parallel tool calls, error results, max-iterations. rag: full pipeline (ingest/chunk/embed/pgvector/query/answer with citations) as FastAPI service + SQL schema; evaluation of retrieval. vector-db: pgvector HNSW/IVFFlat DDL and tuning (m, ef_construction, ef_search, lists/probes), metadata filtering, when to use dedicated DBs, brute-force vs ANN in NumPy.
+**M4b** hybrid-search: BM25 + vector in Postgres (tsvector + pgvector) with RRF SQL, reranker (cross-encoder) code. agents: agent loop with budget, tool registry, retries/backoff, human approval gate, state persistence, tracing hooks (Python + TS). mcp: build an MCP server (Python SDK `mcp` FastMCP and/or TS SDK) with a tool + resource, and a client config; JSON-RPC message flow; stdio vs HTTP transport; security. evals: eval harness (dataset JSONL, graders: exact/regex/LLM-judge with rubric, aggregate, regression gate in CI), pytest integration. guardrails: input/output guard pipeline (PII regex+Luhn, moderation, schema validation, injection heuristics), where to place them, fail-open vs fail-closed.
+**M5** customize-choice: decision flow as code/architecture (routing between prompt/RAG/fine-tune), cost model. lora: LoRA from scratch in PyTorch (LoRALinear), PEFT/TRL config, merging, rank/alpha, QLoRA. quantization: absmax/group quantization from scratch in NumPy, bitsandbytes/GPTQ/AWQ/GGUF usage, memory maths. distillation: distillation loss (KL with temperature) in PyTorch, synthetic-data pipeline with a teacher LLM, eval.
+**M6** inference-opt: KV cache implementation sketch, continuous batching (vLLM) concept + code to call vLLM server, prompt caching with the Anthropic API (cache_control, see claude-api skill), streaming (SSE) server in FastAPI/TS. routing: router implementation (rules + classifier + cascade/fallback), cost tracking middleware. observability: OpenTelemetry-style tracing wrapper around LLM/tool calls (spans, attributes, token/cost), structured logging, sampling; a minimal trace store schema. serving: vLLM/Ollama/TGI deployment (docker-compose / k8s snippet), GPU memory formula code, autoscaling, load testing. drift: PSI/KS test code, embedding-drift monitoring, online quality metrics, alerting rules, shadow evals.
+**M7** prompt-injection: layered defence code (untrusted-content tagging, tool allowlists, confirm-gates, egress filtering, least-privilege credentials, dual-LLM/quarantine pattern), red-team test suite. privacy: PII redaction pipeline (presidio-style) with reversible tokens, data-flow/retention config, DPA/zero-retention settings, audit logging. bias-safety: fairness metrics code (selection rate, TPR/FPR gap, disparate impact), threshold optimisation per group, slice-based LLM eval harness, safety classifier gating.
+
+## Module 8 (capstone labs) — separate assignment
+File `js/m8-capstone.js` (not an impl file): `LML.addModule({id:'capstone', num:8, icon:'🏗️', title:'Capstone build labs', blurb:..., lessons:[...]})` with 3 lessons `lab-rag-service`, `lab-agent`, `lab-evals-ci`. Each lesson has the normal fields (learn, example, uses, play, tasks, quiz, recap) AND is registered with `LML.addImpl(id, {...})` in the same file with a rich full impl: a complete small project as multiple `code` blocks (every file of the project: pyproject/requirements, docker-compose, SQL schema, app code, tests, CI yaml), 2-3 diagrams (system architecture, request sequence, deployment/trust boundaries), steps, pitfalls, prod checklist, debug. The playground must be a real interactive simulator (e.g. a request tracer: sliders for latency/cost budgets and failure toggles that show which component/fallback triggers; or a clickable architecture explorer that shows each component's file, responsibilities and failure modes and lets you inject failures). Tasks must be verifiable (order the build steps, classify failure modes to mitigations, size a deployment numerically).
