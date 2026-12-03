@@ -8,8 +8,8 @@ Runs entirely in the browser: plain HTML, CSS and JavaScript. No build step, no 
 
 | | |
 |---|---|
-| 🌱 **Plain English mode** | Everyday analogies, animated stories, tap-to-explain words, a playground and one friendly question. About 5 minutes per lesson. |
-| 🛠 **Technical mode** | Concept, worked example, deep dive, architecture diagrams, playground, code, production notes, tasks and recap. |
+| 🛠 **Technical mode** (default) | Concept, worked example, deep dive, architecture diagrams, playground, code, production notes, tasks and recap. |
+| 🌱 **Plain English mode** | Everyday analogies, animated stories, tap-to-explain words, a playground and one friendly question. About 5 minutes per lesson. Switch any time from the sidebar. |
 | 🧪 **Live playgrounds** | Train a neural network, run a tokenizer, tune retrieval, quantize weights, attack and defend a toy assistant. |
 | 🏗️ **Architecture diagrams** | Component flows and request sequences you can animate. |
 | 💻 **Code** | Copyable examples with line-by-line walkthroughs; TypeScript variants for many app-building topics. |

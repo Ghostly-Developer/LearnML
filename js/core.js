@@ -420,7 +420,7 @@ function rebuildFlat() { LML.flat = []; LML.modules.forEach(m => m.lessons.forEa
 /* ---------- progress ---------- */
 let progress = {};
 const lessonTotals = l => ({ tasks: (l.tasks || []).length, quiz: l.quiz && l.quiz.length ? 1 : 0 });
-LML.mode = () => store.get('mode', 'simple');
+LML.mode = () => store.get('mode', 'full');
 LML.setMode = m => { store.set('mode', m); if (location.hash.startsWith('#/lesson/')) history.replaceState(null, '', location.hash.split('/').slice(0, 3).join('/')); reload(); };
 function lessonState(l) {
   if (LML.mode() === 'simple' && l.simple) { const ok = !!(progress[l.id] && progress[l.id].s) || fullState(l).complete; return { done: ok ? 1 : 0, total: 1, complete: ok }; }
