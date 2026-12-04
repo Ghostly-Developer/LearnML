@@ -186,7 +186,198 @@ const primitives = {
   recap: ['Tools are model-controlled, resources application-controlled, prompts user-controlled.', 'Elicitation (form or URL) is the current way to ask the user; sampling, roots and logging are deprecated.', 'Server capabilities come from server/discover; client capabilities travel with every request.', 'To ask back, a server returns input_required and the client retries with inputResponses and requestState.', 'requestState passes through the client, so protect its integrity and bind it to the user, request and expiry.'],
 };
 
-const LESSONS = [primitives];
+/* =====================================================================================
+   TRANSPORTS: stdio framing, a small load-balanced cluster, request headers
+   ===================================================================================== */
+const reply = id => J({ jsonrpc: '2.0', id, result: { resultType: 'complete' } }) + '\n';
+/* what a client sees when it splits a server's stdout into lines. policy: 'skip' | 'strict' */
+function readLines(out, policy) {
+  const lines = out.split('\n'), rest = lines.pop(), ids = [], problems = []; let closed = false;
+  for (const line of lines) {
+    let m, why = null;
+    try { m = JSON.parse(line); if (!m || m.jsonrpc !== '2.0') why = 'JSON, but not a JSON-RPC message'; } catch (e) { why = 'not JSON'; }
+    if (!why) { ids.push(m.id); continue; }
+    problems.push({ line, why });
+    if (policy === 'strict') { closed = true; break; }
+  }
+  return { ids, problems, rest, closed };
+}
+function runPipe(c) {
+  let out = '', err = '';
+  const diag = () => {
+    if (c.stmt === 'stderr') err += 'loading plugins\n';
+    else if (c.stmt === 'line') out += 'loading plugins\n';
+    else if (c.stmt === 'json') out += J({ level: 'info', msg: 'loading plugins' }) + '\n';
+    else out += 'loading plugins... ';
+  };
+  if (c.when === 'startup') diag();
+  out += reply(1);
+  if (c.when === 'call') diag();
+  out += reply(2);
+  const seen = readLines(c.flush ? out : '', c.client);
+  const result = [1, 2].map(id => (seen.ids.includes(id) ? 'answered' : seen.closed ? 'connection closed' : 'timed out'));
+  const clean = c.flush && readLines(out, 'skip').problems.length === 0;
+  return { out, err, seen, result, clean, works: result.every(r => r === 'answered') };
+}
+P.readLines = readLines; P.runPipe = runPipe;
+
+/* one client, several replicas behind a load balancer */
+function runCluster(c) {
+  let gen = 0, turn = 0;
+  const reps = Array.from({ length: c.replicas }, () => ({ session: false, baskets: false, waiting: false }));
+  let storeBasket = false, session = null, sealedBy = null;
+  const keyOf = i => (c.key === 'shared' ? 'shared' : 'replica ' + i + ' gen ' + gen);
+  const next = () => (c.lb === 'sticky' ? 0 : turn++ % c.replicas);
+  const hasBasket = i => (c.state === 'store' ? storeBasket : reps[i].baskets);
+  const legacy = c.era === 'legacy';
+  const needSession = i => (legacy && !reps[i].session ? '404 Session not found' : null);
+  const noBasket = 'tool error: unknown basket';
+  const steps = (legacy ? [['initialize', i => { reps[i].session = true; session = true; return null; }]] : []).concat([
+    ['create_basket', i => { if (needSession(i)) return needSession(i); if (c.state === 'store') storeBasket = true; else reps[i].baskets = true; return null; }],
+    ['add_item', i => needSession(i) || (hasBasket(i) ? null : noBasket)],
+    ['checkout (server asks "confirm?")', i => { if (needSession(i)) return needSession(i); if (!hasBasket(i)) return noBasket; if (legacy) reps[i].waiting = true; else sealedBy = keyOf(i); return null; }],
+    [legacy ? 'answer (separate POST)' : 'checkout retry with answer', i => {
+      if (legacy) return needSession(i) || (reps[i].waiting ? null : 'no handler here is waiting for this answer');
+      if (sealedBy !== keyOf(i)) return '-32602 Invalid or expired requestState';
+      return hasBasket(i) ? null : noBasket;
+    }],
+  ]);
+  const rows = []; let ok = true;
+  steps.forEach(([name, f], n) => {
+    if (c.restart && n === steps.length - 1 && ok) { gen++; reps.forEach(r => { r.session = r.baskets = r.waiting = false; }); rows.push({ name: 'rolling deploy: every replica restarts', replica: '-', error: null, event: true }); }
+    if (!ok) { rows.push({ name, replica: '-', error: 'not sent' }); return; }
+    const i = next(), error = f(i);
+    rows.push({ name, replica: i + 1, error }); if (error) ok = false;
+  });
+  return { rows, ok, session };
+}
+P.runCluster = runCluster;
+
+function playPipe(el) {
+  const c = { stmt: 'partial', when: 'startup', client: 'skip', flush: true };
+  const out = h('div');
+  const draw = () => {
+    const r = runPipe(c); out.innerHTML = '';
+    out.append(small('stdout: the protocol channel (⏎ marks a newline byte)'), pre(r.out.replace(/\n/g, '⏎\n'), { border: '1px solid var(--border)', borderRadius: '8px', padding: '8px', background: 'var(--panel2)' }),
+      small('stderr: free-form'), pre(r.err || '(empty)'),
+      scroll(ui.table(['Request', 'What the client sees'], [['1 server/discover', 0], ['2 tools/call', 1]].map(([n, i]) => [n, '<span class="' + (r.result[i] === 'answered' ? 'good' : 'bad') + '">' + r.result[i] + '</span>']))),
+      r.seen.problems.length ? small('Rejected by the client: ' + r.seen.problems.map(p => p.why + ': ' + p.line.slice(0, 50)).join(' | ')) : '',
+      ui.callout(r.clean ? '<b>Clean.</b> Every byte on stdout is protocol.' : r.works ? '<b>Works by luck.</b> Both requests were answered, but stdout carried junk. Another client may not forgive it.' : !c.flush ? '<b>Hang.</b> The replies sit in the server\'s output buffer.' : '<b>Broken.</b> A reply was lost.', r.clean ? 'good' : r.works ? 'warn' : 'bad'));
+  };
+  const seg = (label, k, opts) => h('div', { class: 'row' }, h('span', { class: 'small muted' }, label), ui.seg(opts, c[k], v => { c[k] = v; draw(); }));
+  el.append(seg('Diagnostic', 'stmt', [['stderr', 'to stderr'], ['line', 'print()'], ['json', 'JSON log line'], ['partial', 'print without newline']]),
+    seg('When', 'when', [['startup', 'at startup'], ['call', 'inside the tool call']]),
+    seg('Client on a bad line', 'client', [['skip', 'skips it'], ['strict', 'disconnects']]),
+    h('div', { class: 'row' }, ui.toggle('Server flushes after each reply', true, v => { c.flush = v; draw(); })), out);
+  draw();
+}
+function playCluster(el) {
+  const c = { replicas: 3, lb: 'rr', era: 'legacy', state: 'memory', key: 'per', restart: false };
+  const out = h('div');
+  const draw = () => {
+    const r = runCluster(c); out.innerHTML = '';
+    out.append(scroll(ui.table(['Request', 'Replica', 'Outcome'], r.rows.map(x => [esc(x.name), String(x.replica), x.event ? '<span class="muted">memory is gone</span>' : x.error ? '<span class="bad">' + esc(x.error) + '</span>' : '<span class="good">ok</span>']))),
+      ui.callout(r.ok ? '<b>The whole flow succeeded.</b>' : '<b>The flow broke.</b> Find what one replica knew that another did not.', r.ok ? 'good' : 'bad'));
+  };
+  const seg = (label, k, opts) => h('div', { class: 'row' }, h('span', { class: 'small muted' }, label), ui.seg(opts, c[k], v => { c[k] = v; draw(); }));
+  el.append(ui.slider('Replicas', { min: 1, max: 4, value: c.replicas, onInput: v => { c.replicas = v; draw(); } }),
+    seg('Client era', 'era', [['legacy', '2025-11-25 (sessions)'], ['modern', '2026-07-28 (stateless)']]),
+    seg('Load balancer', 'lb', [['rr', 'round-robin'], ['sticky', 'sticky']]),
+    seg('Basket stored in', 'state', [['memory', 'process memory'], ['store', 'shared store']]),
+    seg('requestState key (2026-07-28)', 'key', [['per', 'per process'], ['shared', 'shared']]),
+    h('div', { class: 'row' }, ui.toggle('Deploy while the user is reading the question', false, v => { c.restart = v; draw(); })), out);
+  draw();
+}
+
+/* task 1: a hand-written stdio server, no SDK safety net */
+const WIRE = [
+  ['At import time', ['print("loading plugins...")', 'print("loading plugins...", file=sys.stderr)', '(delete the line)']],
+  ['Logging setup', ['logging.basicConfig(level=logging.INFO, stream=sys.stdout)', 'logging.basicConfig(level=logging.INFO, stream=sys.stderr)', '(delete the line)']],
+  ['In the loop: progress note', ['print("searching", end=" ")', 'log.info("searching")', '(delete the line)']],
+  ['In the loop: helper program that prints "indexed 12 files"', ['subprocess.run(["indexer"])', 'subprocess.run(["indexer"], stdout=sys.stderr)', '(delete the line)']],
+  ['In the loop: send the reply', ['sys.stdout.write(json.dumps(reply) + "\\n")', 'sys.stderr.write(json.dumps(reply) + "\\n")', '(delete the line)']],
+  ['In the loop: after the reply', ['sys.stdout.flush()', '(delete the line)']],
+];
+function cleanWire(pick) {
+  const [a, b, c, d, e, f] = pick; let out = '', err = '';
+  const log = s => { if (b === 2) return; if (b === 0) out += 'INFO:tools:' + s + '\n'; else err += 'INFO:tools:' + s + '\n'; };
+  if (a === 0) out += 'loading plugins...\n'; if (a === 1) err += 'loading plugins...\n';
+  [1, 2].forEach(id => {
+    log('request ' + id);
+    if (c === 0) out += 'searching '; if (c === 1) log('searching');
+    if (d === 0) out += 'indexed 12 files\n'; if (d === 1) err += 'indexed 12 files\n';
+    if (e === 0) out += reply(id); if (e === 1) err += reply(id);
+  });
+  const seen = readLines(f === 0 ? out : '', 'strict');
+  const checks = [
+    ['Every line on stdout is a JSON-RPC message', readLines(out, 'skip').problems.length === 0],
+    ['The client receives both replies', seen.ids.includes(1) && seen.ids.includes(2)],
+    ['The indexer still runs', d !== 2],
+    ['Operators still see all diagnostics on stderr (plugins, request, searching, indexed)', ['loading plugins', 'request 2', 'searching', 'indexed 12'].every(s => err.includes(s))],
+  ];
+  return { out, err, checks, ok: checks.every(x => x[1]) };
+}
+P.cleanWire = cleanWire;
+function taskWire(el, { complete }) {
+  const pick = WIRE.map(() => 0), out = h('div');
+  const selects = WIRE.map(([label, opts], i) => h('div', { style: { margin: '6px 0' } }, small(label), h('select', { style: { width: '100%', maxWidth: '100%', fontFamily: 'monospace', fontSize: '12px' }, onchange: e => { pick[i] = +e.target.value; } }, opts.map((o, k) => h('option', { value: k }, o)))));
+  const go = () => {
+    const r = cleanWire(pick); out.innerHTML = '';
+    out.append(small('stdout'), pre(r.out || '(empty)'), small('stderr'), pre(r.err || '(empty)'), h('ul', {}, r.checks.map(([t, ok]) => h('li', { class: ok ? 'good' : 'bad' }, (ok ? '✓ ' : '✗ ') + t))));
+    if (r.ok) complete();
+  };
+  el.append(...selects, h('div', { class: 'row' }, ui.btn('Run the server', go)), out);
+}
+
+/* task 2: the headers of one Streamable HTTP request */
+const HBODY = { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'add_item', arguments: { basket_id: 'bsk_91', sku: 'A1' }, _meta: { [PVK]: PV, [CAPK]: {} } } };
+function checkHeaders(hd) {
+  const v = k => String(hd[k] || '').trim(), acc = v('Accept').toLowerCase();
+  if (!acc.includes('application/json') || !acc.includes('text/event-stream')) return { ok: false, text: 'Accept must list both application/json and text/event-stream: the server chooses which one it sends back.' };
+  const want = { 'MCP-Protocol-Version': HBODY.params._meta[PVK], 'Mcp-Method': HBODY.method, 'Mcp-Name': HBODY.params.name };
+  for (const k of Object.keys(want)) {
+    if (!v(k)) return { ok: false, text: '400, error -32020 HeaderMismatch: required header ' + k + ' is missing.' };
+    if (v(k) !== want[k]) return { ok: false, text: '400, error -32020 HeaderMismatch: ' + k + ' does not match the body.' };
+  }
+  return { ok: true, text: '200 OK. A gateway can now route and rate-limit this call without parsing the body.' };
+}
+P.checkHeaders = checkHeaders;
+function taskHeaders(el, { complete }) {
+  const hd = { Accept: 'application/json', 'MCP-Protocol-Version': '', 'Mcp-Method': '', 'Mcp-Name': '' }, out = h('div');
+  const inputs = Object.keys(hd).map(k => h('label', { style: { display: 'block', margin: '6px 0' } }, small(k), h('input', { type: 'text', value: hd[k], style: { width: '100%', fontFamily: 'monospace' }, oninput: e => { hd[k] = e.target.value; } })));
+  el.append(small('POST /mcp with this body'), pre(J2(HBODY)), ...inputs, h('div', { class: 'row' }, ui.btn('POST', () => { const r = checkHeaders(hd); out.innerHTML = ''; out.append(ui.callout((r.ok ? '✓ ' : '') + esc(r.text), r.ok ? 'good' : 'bad')); if (r.ok) complete(); })), out);
+}
+
+const transports = {
+  id: 'mcp-transports', title: 'MCP transports: stdio and HTTP', tagline: 'One protocol, two very different ways to run it, and one print statement that breaks the first.', time: '35 min',
+  learn: `<p>MCP messages are the same JSON-RPC everywhere; the <b>transport</b> decides how they travel. Revision <b>2026-07-28</b> defines two (the old two-endpoint HTTP+SSE transport is deprecated).</p>
+<p><b>stdio</b>: the host starts your server as a child process. One JSON message per line goes in on <code>stdin</code> and out on <code>stdout</code>, with no embedded newlines. The server <b>must not write anything else to stdout</b>; logs go to <code>stderr</code>. Credentials come from the environment, and the server should exit when stdin closes.</p>
+<p>Why <code>print()</code> is fatal: stdout <i>is</i> the wire, and the only framing is the newline. An extra line is an invalid message. Text without a newline is worse: it glues itself to the next reply and destroys it.</p>
+<p><b>Streamable HTTP</b>: one endpoint, usually <code>/mcp</code>. Every message is its own POST; the reply is a JSON object or an SSE stream for that request only. Requests mirror the version, method and name into headers so gateways can route them, and the server must reject a bad <code>Origin</code>. Closing the stream cancels the request.</p>
+<p><b>Sessions are gone.</b> Up to 2025-11-25 a server could issue an <code>Mcp-Session-Id</code> that every later request had to carry, which forced sticky routing or shared session storage. In 2026-07-28 any replica can serve any request. State that spans calls becomes an explicit <b>handle</b> (a <code>basket_id</code> argument) backed by a shared store, and replicas must share the <code>requestState</code> key from the <a href="#/lesson/mcp-primitives">primitives lesson</a>. Old clients still exist, so a server serving both eras still has to plan for sessions or turn them off.</p>
+<p>For building the server itself see <a href="#/lesson/mcp-build-server">build a server</a>; for threats see <a href="#/lesson/mcp-security">MCP security</a>.</p>`,
+  example: `<p>A stdio server prints a startup note without a newline. These are the actual first bytes it wrote with the Python SDK <code>mcp</code> 2.3.0:</p>
+<pre>loading... {"jsonrpc":"2.0","id":1,"result":{"cacheScope":"private","capabilities":{...</pre>
+<p>That line is not JSON, so request 1 (<code>server/discover</code>) never gets an answer. The Python client waited, assumed an old server, tried <code>initialize</code>, was told the connection was already speaking 2026-07-28, and probed again. It connected after <b>10.3 s</b> instead of about 1 s, and nothing said "your print statement did this".</p>
+<p>Other results from the same tests:</p>
+<ul><li>TypeScript SDK 2.4.0: a <code>console.log</code> line inside a tool was <b>silently skipped</b> by its own client. The bug was invisible until another client.</li>
+<li>Same SDK: <code>process.stdout.write("adding... ")</code> inside a tool glued onto the reply, and the call <b>timed out</b>.</li>
+<li>Python SDK 2.3.0 points file descriptor 1 at stderr <i>while serving</i>, which catches many stray prints. It cannot catch output written before serving starts, and text still sitting in the buffer inside a handler reached the real stdout at exit.</li></ul>`,
+  uses: [['Local developer tools', 'A filesystem or git server over stdio runs with the user\'s own permissions and needs no network setup.'], ['Shared company service', 'One Streamable HTTP deployment in front of a ticket system, behind TLS, authentication and a normal load balancer.'], ['Gateways', 'The Mcp-Method and Mcp-Name headers let a proxy route, meter or block individual tools without reading bodies.'], ['Serverless hosting', 'With no protocol session, request-scoped functions can serve modern clients; long-lived change subscriptions still need a held connection.']],
+  play: { title: 'Break the wire, then break the cluster', desc: '<b>Stdio pipe</b>: switch the diagnostic between the four styles, move it into the tool call, and change how forgiving the client is; then turn off flushing. <b>Replicas</b> (a simplified model): start with sessions and round-robin, try sticky, add a deploy, then switch to 2026-07-28 and fix state and key.', mount(el) { ui.tabs(el, [{ id: 'pipe', label: 'Stdio pipe', mount: playPipe }, { id: 'lb', label: 'Replicas', mount: playCluster }]); } },
+  tasks: [
+    { title: 'Clean the wire', desc: 'This hand-written stdio server (no SDK safety net) corrupts its output. Choose a version of each line so that stdout is pure protocol, both requests are answered, the helper still runs and no diagnostic is lost. Python\'s <code>logging</code> shows INFO only after it is configured, and a child process inherits the parent\'s stdout unless told otherwise.', hint: 'Everything that is not a reply goes to stderr, including the child process. Deleting a diagnostic loses information, and the reply itself must stay on stdout and be flushed.', mount: taskWire },
+    { title: 'Send a valid HTTP request', desc: 'Fill in the headers so a conforming 2026-07-28 server accepts this call.', hint: 'The three MCP headers repeat values that are already in the body: the protocol version in <code>_meta</code>, the <code>method</code>, and <code>params.name</code>.', mount: taskHeaders },
+  ],
+  quiz: [
+    { q: 'Why can one <code>print()</code> break a stdio MCP server?', o: ['Printing is slow', 'stdout is the protocol channel: every line on it must be a valid MCP message', 'The host encrypts stdout', 'print() closes stdin'], a: 1, why: 'The client splits stdout on newlines and parses each line as JSON-RPC.' },
+    { q: 'Under 2026-07-28, a server needs to remember a shopping basket between calls. What should it do?', o: ['Issue an Mcp-Session-Id', 'Keep it in a variable and require sticky routing', 'Return a basket id from a tool, take it as an argument later, and store the data where every replica can reach it', 'Put the whole basket in an HTTP cookie'], a: 2, why: 'Protocol sessions were removed; cross-call state is referenced by an explicit identifier.' },
+    { q: 'Behind two replicas, some confirmation retries fail with "Invalid or expired requestState". Likely cause?', o: ['The client edited the state', 'stdout logging', 'Too many tools', 'Each replica protects requestState with its own process-local key'], a: 3, why: 'The retry can land on another replica, which cannot verify state sealed with a different key.' },
+  ],
+  recap: ['stdio: a child process, one JSON message per line, nothing but protocol on stdout, logs on stderr.', 'Streamable HTTP: one POST per message, JSON or a per-request SSE stream, mirrored headers, Origin checks.', '2026-07-28 removed sessions: use explicit handles, a shared store and a shared requestState key.', 'Older clients still use initialize and Mcp-Session-Id; plan for both eras.', 'SDK safety nets and forgiving clients hide stdout bugs, so test the raw bytes in CI.'],
+};
+
+const LESSONS = [primitives, transports];
 let mod = LML.byId['agent-engineering'];
 if (!mod) { LML.addModule({ id: 'agent-engineering', num: 9, icon: '⚙️', title: 'Agent engineering', blurb: 'Build the system around the model that makes an agent reliable.', lessons: [] }); mod = LML.byId['agent-engineering']; }
 LESSONS.forEach(l => { l.module = mod; l.idx = mod.lessons.length; l.num = mod.num + '.' + (l.idx + 1); mod.lessons.push(l); });

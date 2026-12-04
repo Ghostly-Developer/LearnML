@@ -2,25 +2,17 @@
 
 What to add next to AI Engineer Academy, in priority order.
 
-**Today:** 43 lessons in 8 modules. MCP, agents, RAG, evals and guardrails already have one lesson each, and the `lab-agent` capstone builds a small harness. The items below go deeper or fill gaps.
+**Today:** 63 lessons in 12 modules. MCP, agents, RAG, evals and guardrails already have one lesson each, and the `lab-agent` capstone builds a small harness. The items below go deeper or fill gaps.
 
-**Status, 3 December 2026 (paused):** 18 new lessons are written and pass the smoke test (`test.ps1 -files`, 0 errors): `ai-map`, `ai-history`, `harness`, `context-engineering`, `tool-design`, `agent-memory`, `skills`, `multi-agent`, `agent-verification`, `sandboxing`, `computer-use`, `agent-frameworks`, `mcp-build-server`, `mcp-security`, `regression`, `metrics`, `decision-trees`, `rl-basics`.
-**They are not yet added to `index.html`**, so the app does not show them. A ticked lesson below means written, not published.
+**Status, 4 December 2026:** 20 new lessons are published in the app: `ai-map`, `ai-history`, `harness`, `context-engineering`, `tool-design`, `agent-memory`, `skills`, `multi-agent`, `agent-verification`, `sandboxing`, `computer-use`, `agent-frameworks`, `mcp-primitives`, `mcp-build-server`, `mcp-transports`, `mcp-security`, `regression`, `metrics`, `decision-trees`, `rl-basics`. `.\test.ps1` and `.\test-routes.ps1` report 0 errors on all 63 lessons.
 
 ### Resume here
 
-1. Add to `index.html` and `test-routes.html`, before `roadmap.js`, in this order (load order sets lesson numbers):
-   - `js/`: `m0-basics`, `m9a-harness`, `m9b-tools`, `m9c-multiagent`, `m9d-safety`, `m9e-mcp`, `m11a-classic`, `m11b-trees`, `m12-rl`
-   - `js/impl/`: `i0`, `i9a`, `i9b`, `i9c`, `i9d`, `i9e`, `i11a`, `i11b`, `i12`
-   - `js/simple/`: `s0`, `s9a`, `s9b`, `s9c`, `s9d`, `s9e`, `s11a`, `s11b`, `s12`
-2. Add modules 0, 9, 11 and 12 to `test.html`, `test.ps1` and `test-routes.ps1`, then run `.	est.ps1` and `.	est-routes.ps1`.
-3. Update the lesson counts and curriculum table in `README.md`.
-4. Unfinished: `mcp-primitives` and `mcp-transports`. Only `js/m9f-mcp.js` exists (it parses; content not reviewed). `js/impl/i9f.js` and `js/simple/s9f.js` are missing. Do not add it to the app until all three exist and pass.
-5. To check (reported by workers, not verified):
-   - The code in the existing `mcp` lesson (`js/impl/i4b.js`) fails on `mcp` 2.3.0, and `js/m4b-building.js` teaches an older handshake.
-   - Headless screenshots at 390 px cut pages off on the right, including existing lessons.
-   - There is an empty folder `x` in the project root.
-   - The new lesson content has not had a human review.
+1. Not yet done for the new lessons: a human review of the content, and checks on a real phone.
+2. Fix: the older `mcp` lesson (`js/m4b-building.js` and its other layers) teaches the `initialize` handshake as current. The new MCP lessons say revision 2026-07-28 removed it. Workers also reported that its code layer (`js/impl/i4b.js`) uses old SDK imports.
+3. Fix: a task in `js/m7-security.js` (around line 419) shows the word "null" on the page.
+4. To check: headless screenshots at 390 px cut pages off on the right, including older lessons.
+5. To check: there is an empty folder `x` in the project root.
 
 **Priority:** 🔴 P1 do next · 🟠 P2 soon · 🟢 P3 later
 **Size:** S = one short lesson · M = normal lesson · L = lesson plus a substantial playground or code project
@@ -155,11 +147,11 @@ Files: `js/m9-agent-engineering.js`, `js/impl/i9.js`, `js/simple/s4.js`
 
 The current `mcp` lesson covers the basic message flow. Add these, either as new lessons in Module 9 or as a mini-series.
 
-- [ ] **`mcp-primitives` (M):** what servers offer (tools, resources, prompts) and what clients can offer back (such as sampling, roots, elicitation). Check which are current or deprecated in the spec revision you target
+- [x] **`mcp-primitives` (M):** what servers offer (tools, resources, prompts) and what clients can offer back (such as sampling, roots, elicitation). Check which are current or deprecated in the spec revision you target
   - Playground: extend the mock server and watch capability negotiation
 - [x] **`mcp-build-server` (L):** build a real server step by step in Python and TypeScript; input schemas; error handling; progress and cancellation; testing with an inspector tool
   - Task: fix a server so a set of protocol checks passes
-- [ ] **`mcp-transports` (M):** local stdio vs remote HTTP; sessions; scaling; why logging to stdout breaks stdio servers
+- [x] **`mcp-transports` (M):** local stdio vs remote HTTP; sessions; scaling; why logging to stdout breaks stdio servers
   - Task: find-the-bug on that stdout mistake
 - [ ] **`mcp-auth` (M):** authorisation for remote servers; OAuth flows; token scope and audience; never passing a user's token through to another service
   - Diagram: sequence from first request to authorised tool call

@@ -13,9 +13,9 @@ window.addEventListener('error', e => window.__errs.push('GLOBAL: ' + e.message 
 // load only requested modules: test.html?mod=1,2  (default all)
 // extra files without editing this page: test.html?files=m9a-harness,impl/i9a,simple/s9a  (loads only those unless mod is also given)
 const q = new URLSearchParams(location.search); const extra = (q.get('files') || '').split(',').filter(Boolean);
-const want = (q.get('mod') || (extra.length ? '' : '1,2,3,4b,5,6,7,8')).split(',');
+const want = (q.get('mod') || (extra.length ? '' : '0,1,2,3,4b,5,6,7,8,9,11,12')).split(',');
 // '4' = m4-building only, '4b' = m4-building + m4b-building (loaded in order)
-const files = {1:['m1-foundations','impl/i1'],2:['m2-deep-learning','impl/i2'],3:['m3-llms','impl/i3'],4:['m4-building','impl/i4a'],'4b':['m4-building','m4b-building','impl/i4a','impl/i4b'],5:['m5-customising','impl/i5'],6:['m6-production','impl/i6'],7:['m7-security','impl/i7'],8:['m8-capstone']};
+const files = {0:['m0-basics','impl/i0','simple/s0'],9:['m9a-harness','m9b-tools','m9c-multiagent','m9d-safety','m9e-mcp','m9f-mcp','impl/i9a','impl/i9b','impl/i9c','impl/i9d','impl/i9e','impl/i9f','simple/s9a','simple/s9b','simple/s9c','simple/s9d','simple/s9e','simple/s9f'],11:['m11a-classic','m11b-trees','impl/i11a','impl/i11b','simple/s11a','simple/s11b'],12:['m12-rl','impl/i12','simple/s12'],1:['m1-foundations','impl/i1'],2:['m2-deep-learning','impl/i2'],3:['m3-llms','impl/i3'],4:['m4-building','impl/i4a'],'4b':['m4-building','m4b-building','impl/i4a','impl/i4b'],5:['m5-customising','impl/i5'],6:['m6-production','impl/i6'],7:['m7-security','impl/i7'],8:['m8-capstone']};
 const list = []; want.forEach(n => (files[n]||[]).forEach(f => list.push(f))); list.push(...extra);
 let pending = list.length;
 function done(){ if(--pending===0) run(); }

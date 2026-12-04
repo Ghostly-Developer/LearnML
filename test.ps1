@@ -1,6 +1,6 @@
 # Usage: powershell -File test.ps1 1        (module number 1-7, or "1,2,3" for several; default all)
 #        powershell -File test.ps1 -files "m9a-harness,impl/i9a,simple/s9a"   (test only these files under js/)
-param([string]$mod = "1,2,3,4b,5,6,7,8", [string]$files = "")
+param([string]$mod = "0,1,2,3,4b,5,6,7,8,9,11,12", [string]$files = "")
 if ($files -and -not $PSBoundParameters.ContainsKey('mod')) { $mod = "" }
 $edge = "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 if (-not (Test-Path $edge)) { $edge = "C:\Program Files\Google\Chrome\Application\chrome.exe" }
