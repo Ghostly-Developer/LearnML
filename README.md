@@ -16,12 +16,13 @@ Runs entirely in the browser: plain HTML, CSS and JavaScript. No build step, no 
 | 🎯 **Tasks** | Hands-on challenges, find-the-bug exercises and quizzes, with progress saved in your browser. |
 | 📄 **Short pages** | Lessons are split into pages with a step bar, Back / Next and ← → keys. Light and dark themes. |
 
-**43 lessons in 8 modules.** Every lesson has both a Plain English and a Technical view.
+**63 lessons in 12 modules.** Every lesson has both a Plain English and a Technical view.
 
 ## 📚 Curriculum
 
 | # | Module | Topics |
 |---|--------|--------|
+| 0 | 🧭 AI basics | The map of AI and a short history, in plain words |
 | 1 | 🧮 ML foundations | Vectors, probability, supervised vs unsupervised, loss, gradient descent, overfitting |
 | 2 | 🧠 Deep learning | Neural networks, embeddings, tokenization, attention, CNNs and RNNs |
 | 3 | 🤖 How LLMs work | Pre-training, fine-tuning, RLHF, sampling, context window, hallucination, reasoning |
@@ -30,11 +31,14 @@ Runs entirely in the browser: plain HTML, CSS and JavaScript. No build step, no 
 | 6 | 🚀 Production / LLMOps | Inference optimisation, routing, observability, serving, drift |
 | 7 | 🛡️ Security & responsible AI | Prompt injection, privacy, bias and safety |
 | 8 | 🏗️ Capstone build labs | RAG service, tool-using agent, evals in CI |
+| 9 | 🧰 Agent engineering | Harness, context engineering, tool design, memory, skills, multi-agent patterns, verification, sandboxing, computer use, agent frameworks, building and securing MCP servers |
+| 11 | 📈 Classic machine learning | Regression, metrics, decision trees and random forests |
+| 12 | 🎮 Reinforcement learning | Agents, rewards and exploration |
 
 **Suggested paths**
-- *Just curious:* Modules 3 and 7 in Plain English mode.
+- *Just curious:* Module 0, then 3 and 7, in Plain English mode.
 - *Developer:* Module 4 first, then 6, dipping into 1–3 when you want the "why". Add Module 8 projects alongside.
-- *From the ground up:* 1 → 8 in order.
+- *From the ground up:* 0 → 8 in order, then 9, 11 and 12.
 
 ## 🚀 Run it locally
 
@@ -69,7 +73,7 @@ Every later push to `main` or `master` redeploys. The workflow ([`.github/workfl
 ## 🔐 Privacy and the optional API key
 
 - Progress, theme and mode are stored only in your browser (`localStorage`). There is no tracking and no server.
-- Everything works without an API key. If you add an Anthropic API key in **Settings**, the prompting and structured-outputs playgrounds can call a real model. The key stays in your browser and is sent only to `api.anthropic.com` when you press the run button. Usage is billed to your account.
+- Everything works without an API key. If you add a key in **Settings** for **Groq** (the default), **Google AI Studio** or **Anthropic**, the prompting and structured-outputs playgrounds can call a real model. The key stays in your browser and is sent only to the provider you chose when you press the run button. Usage counts against your account with that provider.
 - All project sites under one `github.io` account share browser storage, so only add a key if you trust the other pages on that account.
 - Never commit API keys to the repository.
 
@@ -87,7 +91,7 @@ css/style.css           styles and animations
 js/core.js              router, lesson pages, UI kit, tasks, code blocks, diagrams
 js/anim.js              animated stories and the Plain English layer
 js/simple/              Plain English content
-js/m1…m8-*.js           lessons per module
+js/m0…m12-*.js          lessons per module
 js/impl/                deep dives, diagrams and code per module
 js/roadmap.js           roadmap and project ideas
 test.html, test.ps1     headless smoke test of playgrounds and tasks
